@@ -4,6 +4,23 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-25 — Heap monitor; overnight soak
+
+- The board ran 5 h 57 min overnight in live mode (20 MS/s, avg 8) with no
+  reset. Frame rate was 44.5 fps at the end against 44.7–45.9 fps at the
+  start. Per-frame timings were unchanged.
+- New `heap` console command: free, lowest-ever free (`min`) and largest
+  block, for internal RAM and PSRAM, plus uptime. The same line is logged
+  every 5 minutes (`heapmon:`, from the esp_timer task, so no new stack).
+- Every allocation happens once at startup; nothing allocates per frame or per
+  mode switch.
+- Bench: six cycles through 2.4W pan, 2.4 pan, Find at 2437 and 5785, and live
+  at 4 and 20 MS/s. Internal free was 18267 bytes before and after
+  (min 15924, largest 15360). PSRAM free was 8157032 before and after; its
+  minimum dipped transiently by 1.9 KB and recovered.
+
+---
+
 ## 2026-12-24 — P4 Find mode (hot/cold on one frequency)
 
 **What:** `find.c`. Hold a finger on the spectrum or waterfall for 0.6 s, in

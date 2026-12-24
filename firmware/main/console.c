@@ -58,6 +58,8 @@ static void dump(const cap_info_t *in, const uint32_t *words)
     fflush(stdout);
 }
 
+static void heap_line(const char *head);
+
 static void cmd(char *line)
 {
     char *argv[6] = { 0 };
@@ -197,12 +199,32 @@ static void cmd(char *line)
     } else if (!strcmp(argv[0], "holdclr")) {
         scanner_hold_reset();
         printf("@OK holdclr\n");
+    } else if (!strcmp(argv[0], "heap")) {
+        heap_line("@OK heap");
     } else if (!strcmp(argv[0], "ping")) {
         printf("@OK pong mhz=%lu\n", (unsigned long)capture_tuned_mhz());
     } else {
-        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | find <khz> | tcap <mhz> <div> <n> [us] | ping\n");
+        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | find <khz> | tcap <mhz> <div> <n> [us] | heap | ping\n");
     }
     fflush(stdout);
+}
+
+// Heap figures: free now, the lowest free since boot, and the largest block.
+static void heap_line(const char *head)
+{
+    printf("%s internal free=%u min=%u largest=%u | psram free=%u min=%u largest=%u | up=%llds\n", head,
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+           esp_timer_get_time() / 1000000);
+}
+
+static void heap_tick(void *arg)
+{
+    heap_line("I heapmon:");
 }
 
 static void console_task(void *arg)
@@ -230,6 +252,11 @@ esp_err_t console_start(void)
     ESP_RETURN_ON_ERROR(usb_serial_jtag_driver_install(&cfg), TAG, "usj driver");
     usb_serial_jtag_vfs_use_driver();
     setvbuf(stdin, NULL, _IONBF, 0);
+
+    // heap low-water log every 5 minutes, from the esp_timer task (no new stack)
+    static esp_timer_handle_t heap_timer;
+    const esp_timer_create_args_t targs = { .callback = heap_tick, .name = "heapmon" };
+    if (esp_timer_create(&targs, &heap_timer) == ESP_OK) esp_timer_start_periodic(heap_timer, 300 * 1000000LL);
 
     BaseType_t ok = xTaskCreate(console_task, "console", 6144, NULL, 3, NULL);
     return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
