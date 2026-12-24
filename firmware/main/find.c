@@ -54,6 +54,7 @@ static struct {
     int16_t ring[F_WIN];        // recent raw readings, for the window peak
     int ring_i;
     int hits;                   // frames over F_HIT_DB10 in the log window
+    char label[14];             // preset the target came from, or empty
 } f;
 
 static int32_t abs32(int32_t v) { return v < 0 ? -v : v; }
@@ -108,10 +109,11 @@ static uint16_t heat(int v)
 
 static void draw_header(void)
 {
-    char pri[28], meta[20], sub_l[32], sub_r[32];
+    char pri[28], meta[24], sub_l[32], sub_r[32];
     const uint16_t bw = BW_KHZ[f.bw];
     snprintf(pri, sizeof pri, "%ld.%01ld MHZ", (long)(f.target / 1000), (long)(f.target % 1000 / 100));
-    snprintf(meta, sizeof meta, "BW %u.%uM", bw / 1000, bw % 1000 / 100);
+    if (f.label[0]) snprintf(meta, sizeof meta, "%s %u.%uM", f.label, bw / 1000, bw % 1000 / 100);
+    else snprintf(meta, sizeof meta, "BW %u.%uM", bw / 1000, bw % 1000 / 100);
     snprintf(sub_l, sizeof sub_l, "PK %+5.1fDB", f.peak / 10.0);
     snprintf(sub_r, sizeof sub_r, "G%u FL%d %dFPS", f.gmin, f.floor / 10, f.fps10 / 10);
 
@@ -120,7 +122,7 @@ static void draw_header(void)
         .primary = pri,
         .primary_color = OBS_YELLOW,
         .meta = meta,
-        .badge = "FIND",
+        .badge = "TUNE >",   // the whole header opens Tune
         .badge_tone = OBS_BADGE_PINK,
         .accent_color = OBS_PINK,
         .sub_left = sub_l,
@@ -237,6 +239,7 @@ void find_enter(int32_t target_khz)
     f.t_win = esp_timer_get_time();
     f.tone = settings_get(SET_FIND_BEEP, 0) != 0;
     f.led = settings_get(SET_FIND_LED, 1) != 0;
+    f.label[0] = 0;
     retarget(target_khz);
     find_redraw();
 }
@@ -250,6 +253,12 @@ void find_redraw(void)
     obs_render(r->x, r->y, r->w, r->h, draw_readout_cb, NULL);
     ui_draw_axis("0 DB", "25 DB", "50 DB", false);
     draw_buttons();
+}
+
+void find_set_label(const char *label)
+{
+    snprintf(f.label, sizeof f.label, "%s", label ? label : "");
+    f.t_hdr = 0;
 }
 
 int32_t find_target_khz(void)
@@ -268,9 +277,11 @@ find_tap_t find_tap(int x, int y)
 {
     const int nbw = (int)(sizeof BW_KHZ / sizeof BW_KHZ[0]);
     const int32_t step = BW_KHZ[f.bw] / 2;
+    const ui_rect_t *hd = &ui()->header;
+    if (x >= hd->x && x < hd->x + hd->w && y >= hd->y && y < hd->y + hd->h) return FIND_TUNE;
     switch (ui_button_at(x, y)) {
-    case UI_LEFT: retarget(f.target - step); break;
-    case UI_RIGHT: retarget(f.target + step); break;
+    case UI_LEFT: f.label[0] = 0; retarget(f.target - step); break;
+    case UI_RIGHT: f.label[0] = 0; retarget(f.target + step); break;
     case UI_PLUS:                                   // zoom in: narrower band
         if (f.bw > 0) { f.bw--; retarget(f.target); }
         break;

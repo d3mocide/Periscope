@@ -4,6 +4,29 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Tune from Find and Panorama
+
+- **Find:** the header badge reads "TUNE >" and the header opens Tune. GO
+  sets the target and returns to Find (its own BACK still goes where it
+  did); a preset's tag and label show in the header meta until `<` `>`
+  move the target.
+- **Panorama:** the header badge reads "TUNE >" (PAUSE when paused). Tune
+  opens in range mode ("VIEW"):
+  - Keypad: START, NEXT, STOP, GO; at least 20 MHz; DEL on an empty STOP
+    goes back to START.
+  - Presets: a group button shows its span; a tap opens Panorama on the
+    whole group, 10 MHz past its outer channels.
+  - Recent: centres the view on that frequency at the current width.
+  - The band is the narrowest that holds the span, else the widest that
+    holds its centre (view clipped to it).
+- **Bench (stock 2.8", console taps):** Find → WIFI 2.4 ch 6 → 2437 MHz,
+  back in Find. Panorama → BLE ADV → 2392–2490 MHz on 2.4W (x7). Typed
+  2420–2460 → 2.4, 8 LOs, 19 sweeps/s. BACK from Tune returns to the mode it
+  came from (from an open preset group, the first BACK goes to the groups,
+  as in Live).
+
+---
+
 ## 2026-12-24 — 2.8" revisions: first-boot display check and LED question
 
 - One `cyd28` image for the resistive 2.8" revisions (`variant.c`):

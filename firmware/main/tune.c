@@ -21,12 +21,17 @@ static const char *const TAB_NAMES[N_TABS] = { "KEYPAD", "PRESETS", "RECENT" };
 static struct {
     int tab;
     int group;            // presets tab: -1 = group list, else the open group
-    char entry[5];        // keypad digits (MHz, up to 4)
-    uint32_t cur;         // tuned frequency when the screen opened
+    char entry[2][5];     // keypad digits (MHz, up to 4); [1] = range stop
+    int field;            // range mode: 0 = typing start, 1 = typing stop
+    bool range;           // picking a span (Panorama), not one frequency
+    uint32_t cur, cur_hi; // tuned frequency (or view) when the screen opened
     bool bad;             // last GO was out of range
-    uint32_t res_mhz;
+    uint32_t res_mhz, res_hi;
     int res_group, res_index;
 } t = { .group = -1 };
+
+#define RANGE_MIN_MHZ  20   // narrowest span Panorama shows
+#define GROUP_PAD_MHZ  10   // a preset group's view reaches this far past its outer channels
 
 // ---- Geometry (shared by drawing and hit tests) ----
 #define HDR_H   34
@@ -109,8 +114,19 @@ static void draw_keys(obs_canvas_t *c)
     const ui_rect_t b = body();
     obs_card(c, b.x, b.y, b.w, KEY_TOP - 6, OBS_PANEL_DARK, t.bad ? OBS_RED : OBS_DIM_GREEN, OBS_GREEN);
     char e[24];
-    snprintf(e, sizeof e, "%s%s MHZ", t.entry, strlen(t.entry) < 4 ? "_" : "");
-    obs_text(c, b.x + 12, b.y + 8, e, OBS_FONT_HERO, t.bad ? OBS_RED : OBS_YELLOW, b.w - 24, OBS_ALIGN_LEFT);
+    const uint16_t ec = t.bad ? OBS_RED : OBS_YELLOW;
+    if (!t.range) {
+        snprintf(e, sizeof e, "%s%s MHZ", t.entry[0], strlen(t.entry[0]) < 4 ? "_" : "");
+        obs_text(c, b.x + 12, b.y + 8, e, OBS_FONT_HERO, ec, b.w - 24, OBS_ALIGN_LEFT);
+    } else {
+        // START-STOP, the field being typed underlined by its cursor
+        for (int k = 0; k < 2; k++) {
+            snprintf(e, sizeof e, "%s%s", t.entry[k], t.field == k && strlen(t.entry[k]) < 4 ? "_" : "");
+            const int x = b.x + 12 + k * 84;
+            obs_micro(c, x, b.y + 4, k ? "STOP" : "START", t.field == k ? OBS_GREEN : OBS_SLATE, OBS_ALIGN_LEFT);
+            obs_text(c, x, b.y + 14, e[0] ? e : "-", OBS_FONT_TITLE, t.field == k ? ec : OBS_PAPER, 80, OBS_ALIGN_LEFT);
+        }
+    }
     char range[32];
     snprintf(range, sizeof range, "%d-%d", CHIP_TUNE_MIN_MHZ, CHIP_TUNE_MAX_MHZ);
     obs_micro(c, b.x + b.w - 10, b.y + 15, range, OBS_SLATE, OBS_ALIGN_RIGHT);
@@ -122,8 +138,9 @@ static void draw_presets(obs_canvas_t *c)
     if (t.group < 0) {
         for (int i = 0; i < presets_count(); i++) {
             const preset_group_t *g = presets_group(i);
-            char n[8];
-            snprintf(n, sizeof n, "%u CH", g->n);
+            char n[16];
+            if (t.range) snprintf(n, sizeof n, "%u-%u", g->item[0].mhz, g->item[g->n - 1].mhz);
+            else snprintf(n, sizeof n, "%u CH", g->n);
             button(c, group_rect(i), g->name, n, false, OBS_GREEN);
         }
         return;
@@ -164,9 +181,10 @@ static void draw_cb(obs_canvas_t *c, void *ctx)
     obs_hline(c, 0, DISPLAY_W - 1, HDR_H - 1, OBS_BORDER);
     obs_hline(c, 0, 14, HDR_H - 1, OBS_GREEN);
     obs_hline(c, DISPLAY_W - 15, DISPLAY_W - 1, HDR_H - 1, OBS_GREEN);
-    obs_text(c, 10, (HDR_H - 16) / 2, "TUNE", OBS_FONT_TITLE, OBS_PAPER, 80, OBS_ALIGN_LEFT);
-    char cur[20];
-    snprintf(cur, sizeof cur, "NOW %lu MHZ", (unsigned long)t.cur);
+    obs_text(c, 10, (HDR_H - 16) / 2, t.range ? "VIEW" : "TUNE", OBS_FONT_TITLE, OBS_PAPER, 80, OBS_ALIGN_LEFT);
+    char cur[24];
+    if (t.range) snprintf(cur, sizeof cur, "NOW %lu-%lu", (unsigned long)t.cur, (unsigned long)t.cur_hi);
+    else snprintf(cur, sizeof cur, "NOW %lu MHZ", (unsigned long)t.cur);
     obs_text(c, DISPLAY_W - 10, (HDR_H - 12) / 2, cur, OBS_FONT_HEAD, OBS_YELLOW, DISPLAY_W - 100, OBS_ALIGN_RIGHT);
 
     for (int i = 0; i < N_TABS; i++) button(c, tab_rect(i), TAB_NAMES[i], NULL, i == t.tab, 0);
@@ -176,7 +194,7 @@ static void draw_cb(obs_canvas_t *c, void *ctx)
     else draw_recent(c);
 
     button(c, back_rect(), t.tab == TAB_PRESETS && t.group >= 0 ? "< GROUPS" : "BACK", NULL, false, 0);
-    if (t.tab == TAB_KEYS) button(c, go_rect(), "GO", NULL, true, OBS_GREEN);
+    if (t.tab == TAB_KEYS) button(c, go_rect(), t.range && t.field == 0 ? "NEXT" : "GO", NULL, true, OBS_GREEN);
 }
 
 void tune_redraw(void)
@@ -185,13 +203,23 @@ void tune_redraw(void)
     obs_render(0, 0, DISPLAY_W, DISPLAY_H, draw_cb, NULL);
 }
 
-void tune_show(uint32_t cur_mhz)
+static void show(bool range, uint32_t lo, uint32_t hi)
 {
-    t.cur = cur_mhz;
-    t.entry[0] = 0;
+    if (range != t.range) {   // the presets tab means something else now
+        t.group = -1;
+        if (t.tab != TAB_KEYS) t.tab = TAB_PRESETS;
+    }
+    t.range = range;
+    t.cur = lo;
+    t.cur_hi = hi;
+    t.entry[0][0] = t.entry[1][0] = 0;
+    t.field = 0;
     t.bad = false;
     tune_redraw();
 }
+
+void tune_show(uint32_t cur_mhz) { show(false, cur_mhz, cur_mhz); }
+void tune_show_range(uint32_t lo_mhz, uint32_t hi_mhz) { show(true, lo_mhz, hi_mhz); }
 
 static tune_action_t go(uint32_t mhz, int group, int index)
 {
@@ -200,12 +228,50 @@ static tune_action_t go(uint32_t mhz, int group, int index)
         tune_redraw();
         return TUNE_NONE;
     }
-    t.res_mhz = mhz;
+    t.res_mhz = t.res_hi = mhz;
     t.res_group = group;
     t.res_index = index;
     recent_push(mhz);
     ESP_LOGI(TAG, "go %lu MHz (group %d item %d)", (unsigned long)mhz, group, index);
     return TUNE_GO;
+}
+
+static bool in_range(uint32_t m) { return m >= CHIP_TUNE_MIN_MHZ && m <= CHIP_TUNE_MAX_MHZ; }
+
+static tune_action_t go_range(uint32_t lo, uint32_t hi, int group)
+{
+    if (lo > hi) { const uint32_t s = lo; lo = hi; hi = s; }
+    if (!in_range(lo) || !in_range(hi) || hi - lo < RANGE_MIN_MHZ) {
+        t.bad = true;
+        tune_redraw();
+        return TUNE_NONE;
+    }
+    t.res_mhz = lo;
+    t.res_hi = hi;
+    t.res_group = group;
+    t.res_index = -1;
+    ESP_LOGI(TAG, "view %lu-%lu MHz (group %d)", (unsigned long)lo, (unsigned long)hi, group);
+    return TUNE_GO;
+}
+
+// A preset group's span, padded and kept inside the tuning range.
+static tune_action_t go_group(int gi)
+{
+    const preset_group_t *g = presets_group(gi);
+    if (!g || !g->n) return TUNE_NONE;
+    uint32_t lo = g->item[0].mhz, hi = lo;
+    for (int i = 1; i < g->n; i++) {
+        if (g->item[i].mhz < lo) lo = g->item[i].mhz;
+        if (g->item[i].mhz > hi) hi = g->item[i].mhz;
+    }
+    lo = lo > CHIP_TUNE_MIN_MHZ + GROUP_PAD_MHZ ? lo - GROUP_PAD_MHZ : CHIP_TUNE_MIN_MHZ;
+    hi = hi + GROUP_PAD_MHZ < CHIP_TUNE_MAX_MHZ ? hi + GROUP_PAD_MHZ : CHIP_TUNE_MAX_MHZ;
+    if (hi - lo < RANGE_MIN_MHZ) {   // one-channel group: centre a minimum view on it
+        const uint32_t c = (lo + hi) / 2;
+        lo = c - RANGE_MIN_MHZ / 2;
+        hi = c + RANGE_MIN_MHZ / 2;
+    }
+    return go_range(lo, hi, gi);
 }
 
 tune_action_t tune_tap(int x, int y)
@@ -229,15 +295,27 @@ tune_action_t tune_tap(int x, int y)
     }
     if (t.tab == TAB_KEYS) {
         if (hit(go_rect(), x, y)) {
-            if (!t.entry[0]) return TUNE_NONE;
-            return go((uint32_t)atoi(t.entry), -1, -1);
+            if (!t.entry[t.field][0]) return TUNE_NONE;
+            if (!t.range) return go((uint32_t)atoi(t.entry[0]), -1, -1);
+            if (t.field == 0) {                                  // NEXT: on to the stop
+                t.field = 1;
+                t.bad = false;
+                tune_redraw();
+                return TUNE_NONE;
+            }
+            return go_range((uint32_t)atoi(t.entry[0]), (uint32_t)atoi(t.entry[1]), -1);
         }
         for (int i = 0; i < 12; i++) {
             if (!hit(key_rect(i), x, y)) continue;
-            const size_t n = strlen(t.entry);
-            if (i == 9) { if (n) t.entry[n - 1] = 0; }          // DEL
-            else if (i == 11) t.entry[0] = 0;                    // CLR
-            else if (n < 4) { t.entry[n] = KEYS[i][0]; t.entry[n + 1] = 0; }
+            char *e = t.entry[t.field];
+            const size_t n = strlen(e);
+            if (i == 9) {                                        // DEL (back into START when STOP is empty)
+                if (n) e[n - 1] = 0;
+                else if (t.field) t.field = 0;
+            } else if (i == 11) {                                // CLR
+                t.entry[0][0] = t.entry[1][0] = 0;
+                t.field = 0;
+            } else if (n < 4) { e[n] = KEYS[i][0]; e[n + 1] = 0; }
             t.bad = false;
             tune_redraw();
             return TUNE_NONE;
@@ -246,6 +324,7 @@ tune_action_t tune_tap(int x, int y)
         if (t.group < 0) {
             for (int i = 0; i < presets_count(); i++) {
                 if (hit(group_rect(i), x, y)) {
+                    if (t.range) return go_group(i);
                     t.group = i;
                     tune_redraw();
                     return TUNE_NONE;
@@ -272,4 +351,11 @@ void tune_result(uint32_t *mhz, int *group, int *index)
     *mhz = t.res_mhz;
     *group = t.res_group;
     *index = t.res_index;
+}
+
+void tune_result_range(uint32_t *lo_mhz, uint32_t *hi_mhz, int *group)
+{
+    *lo_mhz = t.res_mhz;
+    *hi_mhz = t.res_hi;
+    *group = t.res_group;
 }

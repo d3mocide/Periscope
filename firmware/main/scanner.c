@@ -101,6 +101,8 @@ static uint32_t s_retunes;                  // retunes since boot (each may emit
 static int s_chan_g = -1, s_chan_i = -1;
 static bool s_keep_chan;                    // set around a channel step's retune
 static bool s_tuning;                       // the Tune screen is up (mode MENU)
+static scan_mode_t s_tune_from;             // the mode Tune was opened from
+static scan_mode_t s_tune_find_from;        // ... and, from Find, where Find's BACK goes
 
 static uint8_t s_pal_theme = 0xff;          // theme id currently baked into s_pal
 static int64_t s_hdr_drawn;                 // last header refresh, us (0 = force redraw)
@@ -377,7 +379,7 @@ static void draw_status_header(const char *pkf, int pkdb, int fps10)
         snprintf(meta, sizeof meta, "%s A%u", BANDS[st.band].name, PAN_AVGS[st.pavg]);
         h.primary_color = OBS_YELLOW;
         h.accent_color = st.paused ? OBS_RED : OBS_YELLOW;
-        h.badge = st.paused ? "PAUSE" : "PAN";
+        h.badge = st.paused ? "PAUSE" : "TUNE >";   // the whole header opens Tune (a view)
         h.badge_tone = st.paused ? OBS_BADGE_FAULT : OBS_BADGE_WARN;
         snprintf(sub_r, sizeof sub_r, "%d.%d SW/S", fps10 / 10, fps10 % 10);
     }
@@ -525,14 +527,56 @@ static void enter_menu(menu_screen_t screen)
     menu_show(screen, find_default_khz());
 }
 
-// The Tune screen runs in menu mode: no capture while it is up.
+// The Tune screen runs in menu mode: no capture while it is up. From
+// Panorama it picks a view (range mode), otherwise one frequency.
 static void enter_tune(void)
 {
+    s_tune_from = st.mode;
+    s_tune_find_from = st.find_from;
     if (st.mode == MODE_FIND) find_exit();
+    const bool pan = st.mode == MODE_PAN;
     st.mode = MODE_MENU;
     s_tuning = true;
     st.paused = false;
-    tune_show(st.mhz);
+    if (pan) tune_show_range((uint32_t)(st.vlo / 1000), (uint32_t)((st.vhi + 999) / 1000));
+    else if (s_tune_from == MODE_FIND) tune_show((uint32_t)((find_target_khz() + 500) / 1000));
+    else tune_show(st.mhz);
+}
+
+// Back into Find from Tune, keeping where Find's own BACK goes.
+static void find_resume(int32_t khz)
+{
+    st.mode = MODE_FIND;
+    st.find_from = s_tune_find_from;
+    mode_gain();
+    find_enter(khz);
+}
+
+// Panorama on lo..hi kHz: the narrowest band that holds it, else the widest
+// band holding its centre (the view is then clipped to that band).
+static void pan_view(int32_t lo, int32_t hi)
+{
+    const int nb = (int)(sizeof BANDS / sizeof BANDS[0]);
+    const int32_t c = (lo + hi) / 2;
+    int best = -1;   // narrowest band that holds the whole span
+    for (int i = 0; i < nb; i++) {
+        const int32_t w = BANDS[i].hi - BANDS[i].lo;
+        if (lo >= BANDS[i].lo * 1000 && hi <= BANDS[i].hi * 1000 && (best < 0 || w < BANDS[best].hi - BANDS[best].lo))
+            best = i;
+    }
+    for (int j = 0; best < 0 && j < nb; j++) {   // else the widest band holding its centre
+        if (c < BANDS[j].lo * 1000 || c > BANDS[j].hi * 1000) continue;
+        int widest = j;
+        for (int k = j + 1; k < nb; k++) {
+            if (c >= BANDS[k].lo * 1000 && c <= BANDS[k].hi * 1000 &&
+                BANDS[k].hi - BANDS[k].lo > BANDS[widest].hi - BANDS[widest].lo) widest = k;
+        }
+        best = widest;
+    }
+    if (best < 0) best = st.band;
+    st.band = best;
+    view_set(c, hi - lo);
+    enter_pan();
 }
 
 static void leave_find(void)
@@ -597,12 +641,29 @@ static void on_menu_tap(int x, int y)
         if (a == TUNE_NONE) return;
         s_tuning = false;
         if (a == TUNE_BACK) {
-            enter_live(st.mhz);
+            if (s_tune_from == MODE_PAN) enter_pan();
+            else if (s_tune_from == MODE_FIND) find_resume(find_target_khz());
+            else enter_live(st.mhz);
             return;
         }
         uint32_t mhz;
         int g, i;
+        if (s_tune_from == MODE_PAN) {
+            uint32_t hi;
+            tune_result_range(&mhz, &hi, &g);
+            if (hi == mhz) pan_view((int32_t)mhz * 1000 - (st.vhi - st.vlo) / 2, (int32_t)mhz * 1000 + (st.vhi - st.vlo) / 2);
+            else pan_view((int32_t)mhz * 1000, (int32_t)hi * 1000);
+            return;
+        }
         tune_result(&mhz, &g, &i);
+        if (s_tune_from == MODE_FIND) {
+            const preset_group_t *pg = presets_group(g);
+            char lab[14] = "";
+            if (pg && i >= 0 && i < pg->n) snprintf(lab, sizeof lab, "%s %s", pg->tag, pg->item[i].label);
+            find_resume((int32_t)mhz * 1000);
+            find_set_label(lab);
+            return;
+        }
         enter_live(mhz);
         if (g >= 0) {
             s_chan_g = g;
@@ -645,10 +706,11 @@ static void on_tap(int x, int y)
         const find_tap_t r = find_tap(x, y);
         if (r == FIND_BACK) leave_find();
         else if (r == FIND_MENU) enter_menu(MENU_HOME);
+        else if (r == FIND_TUNE) enter_tune();
         return;
     }
     const ui_rect_t *hd = &ui()->header;
-    if (st.mode == MODE_LIVE && x >= hd->x && x < hd->x + hd->w && y >= hd->y && y < hd->y + hd->h) {
+    if ((st.mode == MODE_LIVE || st.mode == MODE_PAN) && x >= hd->x && x < hd->x + hd->w && y >= hd->y && y < hd->y + hd->h) {
         enter_tune();
         return;
     }

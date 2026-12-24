@@ -32,8 +32,8 @@ signal classification and FPV drone detection (P5). See
 - **Live:** spectrum and waterfall around one frequency at 4, 10, 20, 40 or
   80 MS/s (up to 80 MHz wide), 512-bin FFT with averaging and peak hold. Tap
   a point to tune there; drag sideways to retune.
-- **Tune:** the **TUNE** button at the top right of Live (the whole header
-  strip opens it).
+- **Tune:** the **TUNE** button at the top right of Live, Find and Panorama
+  (the whole header strip opens it).
   - Type a frequency on the keypad, or pick a preset channel:
     - Wi-Fi 2.4 GHz.
     - Bluetooth LE advertising.
@@ -43,6 +43,11 @@ signal classification and FPV drone detection (P5). See
   - After a preset, STEP reads **CH** and `<` `>` step through that group's
     channels.
   - Groups this chip can't tune are hidden.
+  - From Find it sets the target; a preset's name shows in the header.
+  - From Panorama it picks the view instead: type START, NEXT, STOP, GO
+    (at least 20 MHz), tap a preset group for its whole span (plus 10 MHz
+    each side), or a recent frequency to centre on. The narrowest band that
+    holds the span is used.
   - Your own groups load from `presets.csv` on the SD card, one
     `group,label,MHz` line per channel (up to 16 per group). For example:
     `Drones,DJI1,5745`.
