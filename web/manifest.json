@@ -1,0 +1,11 @@
+{
+  "name": "Periscope",
+  "version": "dev",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-C5",
+      "parts": [{ "path": "periscope-merged.bin", "offset": 0 }]
+    }
+  ]
+}

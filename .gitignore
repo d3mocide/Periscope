@@ -10,3 +10,5 @@ __pycache__/
 captures/
 *.sigmf-data
 *.iq
+# Built by CI for the web flasher
+web/*.bin

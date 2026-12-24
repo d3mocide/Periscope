@@ -4,6 +4,30 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-25 — Web flasher and CI build
+
+**Why:** Will wants a browser flasher on GitHub for when the repo goes up.
+
+**What:**
+- `web/`: an ESP Web Tools page (`esp-web-tools` 10.5.2, pinned; its
+  package lists `ESP32-C5` and ships a C5 flasher module) and `manifest.json`
+  with one merged image at offset 0.
+- `.github/workflows/firmware.yml`: builds in `espressif/idf:v5.5.6`, merges
+  the images, stamps `git describe` into the manifest, uploads the binaries,
+  deploys `web/` to GitHub Pages on pushes to main, and attaches the image to
+  a release on `v*` tags. Not run yet (nothing is pushed).
+- **Bug found:** a fresh clone built for the original ESP32 and failed
+  (`GPIO_NUM_24` undeclared), because the target lived only in the untracked
+  `sdkconfig`. `sdkconfig.defaults` now sets `CONFIG_IDF_TARGET="esp32c5"`.
+
+**Bench:** a clean worktree of bbb9fe9 built from defaults only gave a
+`sdkconfig` identical to the local one, check_no_tx OK, `_bss_end` 0x4081e3e0.
+The merged image (901 616 B) flashed at 0x0, hash verified, and booted through
+every self-test. Not yet tried: the page itself in Chrome (needs Pages or a
+local https/localhost server and a person to click Connect).
+
+---
+
 ## 2026-12-25 — Portrait and landscape; nav buttons
 
 **Why:** Will asked for both orientations, and for the mode buttons to go:

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Periscope web flasher</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body { font: 16px/1.5 system-ui, sans-serif; background: #0b0f12; color: #d8e2e8;
+           max-width: 40rem; margin: 3rem auto; padding: 0 1.25rem; }
+    h1 { font-size: 1.6rem; margin-bottom: .25rem; }
+    .sub { color: #7f9aa8; margin-top: 0; }
+    .card { background: #131a1f; border: 1px solid #22303a; border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0; }
+    ol { padding-left: 1.2rem; } li { margin: .35rem 0; }
+    code { background: #1c262d; padding: .1rem .35rem; border-radius: 4px; }
+    .note { color: #7f9aa8; font-size: .9rem; }
+    a { color: #5fd3c6; }
+    esp-web-install-button { --esp-tools-button-color: #128f82; }
+  </style>
+</head>
+<body>
+  <h1>Periscope</h1>
+  <p class="sub">Receive-only 2.4 / 5 GHz spectrum scanner for the NM-CYD-C5 (ESP32-C5).</p>
+
+  <div class="card">
+    <esp-web-install-button manifest="manifest.json">
+      <span slot="unsupported">This browser can't flash boards. Use Chrome or Edge on a desktop.</span>
+      <span slot="not-allowed">Flashing needs a secure (https) page.</span>
+    </esp-web-install-button>
+    <p class="note" id="ver"></p>
+  </div>
+
+  <div class="card">
+    <ol>
+      <li>Plug the board into this computer with a USB-C data cable.</li>
+      <li>Click <b>Connect</b> and pick the <code>USB JTAG/serial debug unit</code> port.</li>
+      <li>Choose <b>Install</b>. Erasing the device also clears saved settings and touch calibration;
+          the board asks you to calibrate again on first boot.</li>
+      <li>If the port does not appear: hold <b>BOOT</b>, tap <b>RESET</b>, release <b>BOOT</b>, then try again.</li>
+    </ol>
+  </div>
+
+  <p class="note">Periscope only listens. It never transmits, apart from the radio chip's own
+  calibration when it tunes. MIT licence.</p>
+
+  <script>
+    fetch("manifest.json").then(r => r.json())
+      .then(m => { document.getElementById("ver").textContent = "Firmware " + m.version; })
+      .catch(() => {});
+  </script>
+</body>
+</html>
