@@ -59,8 +59,8 @@ removed by the software DC blocker; statics end 0x4081d3e0.
 signal, with the frame rate measured, not estimated.
 
 *Status:* frame rate measured at 14.0–20.0 fps across all rate and averaging
-settings on 2462 MHz Wi-Fi (WORKLOG 2026-12-23). The on-screen spectrum and
-waterfall still need a visual check before the gate is closed.
+settings on 2462 MHz Wi-Fi (WORKLOG 2026-12-23). Will checked the screen on
+2026-12-24: it looks right and runs smoothly. **Gate met.**
 
 ## P3 — Panorama
 

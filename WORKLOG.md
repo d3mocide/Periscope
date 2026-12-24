@@ -4,6 +4,14 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — P2 gate met
+
+Will checked the device screen: the spectrum and waterfall look right and run
+smoothly. Combined with the measured 14–20 fps (previous entry), the P2 gate
+is met.
+
+---
+
 ## 2026-12-23 — P2: on-device spectrum and waterfall, frame rate measured
 
 **What runs:** after boot, `scanner_run()` (`main/scanner.c`) replaces the P0
