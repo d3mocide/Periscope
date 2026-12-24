@@ -76,7 +76,9 @@ jobs:
 
   pages:
     needs: web
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # The github-pages environment only accepts main: tag runs build the
+    # release, main deploys the flasher (same commit, same images).
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       pages: write

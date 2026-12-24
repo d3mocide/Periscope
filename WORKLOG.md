@@ -4,6 +4,19 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — First releases: c5-v0.1.0 and lite-v0.1.0
+
+- Both tags are on a236b65. The GitHub releases carry `periscope-c5.bin`
+  (C5) and `periscope-cyd28.bin` + `periscope-cyd35.bin` (Lite).
+- The tag runs' Pages deploy was refused: the `github-pages` environment
+  only accepts `main`. A `workflow_dispatch` on main (same commit)
+  redeployed the flasher, now stamped `c5-v0.1.0` / `lite-v0.1.0`. Pages
+  now deploys only from main.
+- The flasher URL is case-sensitive: https://d3frag.net/Periscope/ (the
+  repo name). The README's lowercase links were 404s; fixed.
+
+---
+
 ## 2026-12-24 — TUNE button; per-board web flasher
 
 - **Live:** the header badge reads "TUNE >" (yellow), and the whole header

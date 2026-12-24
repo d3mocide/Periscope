@@ -10,7 +10,7 @@ Wi-Fi and Bluetooth stacks can decode: microwave ovens, video links, hopping
 remotes and plain carriers show up too. Everything runs on the handheld
 itself; no PC or phone is needed.
 
-**[Flash it from your browser →](https://d3frag.net/periscope/)**
+**[Flash it from your browser →](https://d3frag.net/Periscope/)**
 (Chrome or Edge on a desktop)
 
 ![Periscope portrait screens: Home, Live, Panorama, Find](docs/screenshots/hero-portrait.png)
@@ -128,7 +128,7 @@ Lite releases are tagged `lite-v*`.
 
 ### From the browser
 
-1. Open the [web flasher](https://d3frag.net/periscope/) in Chrome or
+1. Open the [web flasher](https://d3frag.net/Periscope/) in Chrome or
    Edge.
 2. Pick your board (NM-CYD-C5, CYD 2.8" or ESP32-32E 3.5"). Plug it in
    with a USB data cable and click **Connect**. Lite boards show up as a
