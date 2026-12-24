@@ -4,6 +4,46 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Controlled-emitter test with a laptop AP
+
+**Why:** the P3 controlled-emitter check, run without a phone. The laptop's
+second Wi-Fi card (RTL8821AU, USB) ran a 20 MHz WPA2 AP through
+NetworkManager; the internal card joined it and sent UDP broadcast. The two
+cards were on different subnets so the traffic went over the air (the AP's rx
+counter confirmed it). No root needed. Board about 1–2 m away; 30 s per phase.
+
+**Find, channel 165 (5825 MHz, no other networks), 5 MHz window:**
+
+| Phase | Hits (≥ 10 dB) | Max SNR |
+|---|---|---|
+| off / beacons only | 0.0 / 0.0 % | +6.1 / +6.2 dB |
+| traffic (1400 B at ~1 kHz) | 5.5 % | +9.3 dB |
+| off | 1.1 % | +5.6 dB |
+| traffic | 9.7 % | +14.2 dB |
+| off | 1.2 % | +7.3 dB |
+
+A lighter load (500 B at 200 Hz) gave 1.9–3.0 % against 0–0.2 %. Both runs
+show repeatable on/off contrast. **Pass for Find.**
+
+**Panorama: inconclusive.**
+- The panorama covers 5180–5800 MHz (`RX_OK`, spec §7), so channel 165 is
+  outside it, even though Find received at 5825. Is 5800 really the upper
+  limit? That belongs with spec open question 4.
+- Every non-DFS channel inside the range is shared with a neighbour's 80 MHz
+  network. On channel 40 the channel showed 14 % hits with our AP off.
+- AP-side broadcast at the basic rate (150 Hz) on channel 40: in one of two
+  cycles, the six largest on-minus-off column medians were all at
+  5181–5213 MHz (+3 to +6 dB). In the other, a +20 dB jump at 5329 MHz, also
+  seen between the two "off" runs, swamped it.
+- With our AP on at 1–2 m, the whole 5 GHz sweep read about 8 dB lower
+  (median of per-column maxima 91–93 → 84 dB). A strong nearby transmitter
+  pulls the gain down everywhere. That matters for P5.
+
+**Next:** rerun the panorama check on a quiet channel, either inside
+5180–5800 or after the upper limit is settled, with the AP further away.
+
+---
+
 ## 2026-12-24 — Web flasher overhaul (`web/index.html`)
 
 **Why:** Will asked to overhaul the plain GitHub Pages web flasher
