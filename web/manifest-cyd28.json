@@ -1,0 +1,16 @@
+{
+  "name": "Periscope Lite",
+  "version": "dev",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [
+        {
+          "path": "periscope-cyd28.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

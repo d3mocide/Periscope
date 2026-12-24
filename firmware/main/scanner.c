@@ -367,8 +367,9 @@ static void draw_status_header(const char *pkf, int pkdb, int fps10)
             snprintf(meta, sizeof meta, "%uM A%u", RATE_MSPS(st.rate), AVGS[st.avg]);
         h.primary_color = OBS_YELLOW;
         h.accent_color = st.paused ? OBS_RED : OBS_GREEN;
-        h.badge = st.paused ? "PAUSE" : "LIVE";
-        h.badge_tone = st.paused ? OBS_BADGE_FAULT : OBS_BADGE_LIVE;
+        // The badge doubles as the TUNE button: the whole header opens Tune.
+        h.badge = st.paused ? "PAUSE" : "TUNE >";
+        h.badge_tone = st.paused ? OBS_BADGE_FAULT : OBS_BADGE_WARN;
         snprintf(sub_r, sizeof sub_r, "%d.%d FPS", fps10 / 10, fps10 % 10);
     } else {
         h.sigil = OBS_SIGIL_BARS;

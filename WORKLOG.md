@@ -4,6 +4,21 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — TUNE button; per-board web flasher
+
+- **Live:** the header badge reads "TUNE >" (yellow), and the whole header
+  strip opens Tune. Will found the bare header tap undiscoverable. HOLD
+  keeps its deck button.
+- **Web flasher:** a board picker (NM-CYD-C5, CYD 2.8", 3.5"), with one
+  manifest per board (`web/manifest-<board>.json`, image
+  `periscope-<board>.bin`).
+  - CI stamps the C5 manifests from `c5-v*` tags and the Lite ones from
+    `lite-v*`.
+  - `manifest.json` and `periscope-merged.bin` stay as C5 aliases for old
+    links.
+
+---
+
 ## 2026-12-24 — Tune screen and presets; 2.8" red LED is GPIO 4
 
 **Why:** Will found Live hard to move around in. `<` `>` only step 1, 5 or

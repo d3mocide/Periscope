@@ -507,6 +507,21 @@
     .tbtn[aria-pressed="true"] { background: var(--accent); }
     .tbtn[aria-pressed="true"] span { color: var(--accent); background: var(--panel-2); }
 
+    /* Board picker (flasher) */
+    .board-pick {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .board-pick .k {
+      width: 100%;
+      font-size: 10px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--slate);
+    }
+
     /* Footer */
     footer {
       max-width: 720px;
@@ -588,24 +603,31 @@
 
         <div class="wave-bar" aria-hidden="true"></div>
 
+        <div class="board-pick" role="group" aria-label="Choose your board">
+          <span class="k">Your board</span>
+          <button class="tbtn" type="button" data-board="c5" aria-pressed="true"><span>NM-CYD-C5</span></button>
+          <button class="tbtn" type="button" data-board="cyd28" aria-pressed="false"><span>CYD 2.8" (2432S028R)</span></button>
+          <button class="tbtn" type="button" data-board="cyd35" aria-pressed="false"><span>ESP32-32E 3.5"</span></button>
+        </div>
+
         <div class="spec-grid">
           <div class="spec-bay">
             <span class="k">Board</span>
-            <span class="v">NM-CYD-C5</span>
+            <span class="v" id="b-name">NM-CYD-C5</span>
           </div>
           <div class="spec-bay">
             <span class="k">Target</span>
-            <span class="v">ESP32-C5</span>
+            <span class="v" id="b-chip">ESP32-C5</span>
           </div>
           <div class="spec-bay">
             <span class="k">Interface</span>
-            <span class="v">USB-C JTAG</span>
+            <span class="v" id="b-if">USB-C JTAG</span>
           </div>
         </div>
 
-        <esp-web-install-button manifest="manifest.json">
+        <esp-web-install-button id="installer" manifest="manifest-c5.json">
           <button slot="activate" class="btn-flash" type="button">
-            <span>Connect &amp; Flash NM-CYD-C5</span>
+            <span id="b-btn">Connect &amp; Flash NM-CYD-C5</span>
           </button>
           <div slot="unsupported" class="alert-box">
             <div class="alert-box-in">
@@ -623,7 +645,7 @@
 
         <div class="flash-meta">
           <span>Single merged flash image @ <code>0x0</code></span>
-          <a class="dl-link" id="bin-link" href="periscope-merged.bin" download>Download periscope-merged.bin</a>
+          <a class="dl-link" id="bin-link" href="periscope-c5.bin" download>Download periscope-c5.bin</a>
         </div>
       </div>
     </section>
@@ -642,11 +664,11 @@
         <ol class="steps">
           <li>
             <span class="step-n">01</span>
-            <div>Connect the <b>NM-CYD-C5</b> to your computer with a USB-C data cable on the native USB port (<b>USB3</b>).</div>
+            <div id="step1">Connect the <b>NM-CYD-C5</b> to your computer with a USB-C data cable on the native USB port (<b>USB3</b>).</div>
           </li>
           <li>
             <span class="step-n">02</span>
-            <div>Click <b>Connect &amp; Flash</b> and choose the <code>USB JTAG/serial debug unit</code> port.</div>
+            <div id="step2">Click <b>Connect &amp; Flash</b> and choose the <code>USB JTAG/serial debug unit</code> port.</div>
           </li>
           <li>
             <span class="step-n">03</span>
@@ -743,23 +765,57 @@
   </footer>
 
   <script>
-    // Load firmware version & binary path stamped by CI into manifest.json
-    fetch("manifest.json")
-      .then(r => r.json())
-      .then(m => {
-        if (m && m.version) {
-          document.getElementById("ver").textContent = "FW " + m.version;
-        }
-        const part = m && m.builds && m.builds[0] && m.builds[0].parts && m.builds[0].parts[0];
-        if (part && part.path) {
-          const a = document.getElementById("bin-link");
-          a.href = part.path;
-          a.textContent = "Download " + part.path;
-        }
-      })
-      .catch(() => {
-        document.getElementById("ver").textContent = "FW READY";
-      });
+    // One manifest per board (CI stamps the version into each).
+    const BOARDS = {
+      c5: {
+        name: "NM-CYD-C5", chip: "ESP32-C5", iface: "USB-C JTAG",
+        step1: "Connect the <b>NM-CYD-C5</b> to your computer with a USB-C data cable on the native USB port (<b>USB3</b>).",
+        step2: "Click <b>Connect &amp; Flash</b> and choose the <code>USB JTAG/serial debug unit</code> port."
+      },
+      cyd28: {
+        name: "CYD 2.8\" LITE", chip: "ESP32", iface: "USB CH340",
+        step1: "Connect the <b>ESP32-2432S028R</b> (2.8\" CYD) with a USB data cable. Periscope Lite: 2.4 GHz only.",
+        step2: "Click <b>Connect &amp; Flash</b> and choose the <code>USB-SERIAL CH340</code> port. Install the CH340 driver first if no port shows up."
+      },
+      cyd35: {
+        name: "3.5\" LITE", chip: "ESP32", iface: "USB CH340",
+        step1: "Connect the <b>ESP32-32E 3.5\"</b> (E32R35T) with a USB-C data cable. Periscope Lite: 2.4 GHz only.",
+        step2: "Click <b>Connect &amp; Flash</b> and choose the <code>USB-SERIAL CH340</code> port. Install the CH340 driver first if no port shows up."
+      }
+    };
+    const boardBtns = document.querySelectorAll("[data-board]");
+    function pickBoard(id) {
+      const b = BOARDS[id];
+      if (!b) return;
+      const man = "manifest-" + id + ".json";
+      const inst = document.getElementById("installer");
+      inst.setAttribute("manifest", man);
+      inst.manifest = man;
+      document.getElementById("b-name").textContent = b.name;
+      document.getElementById("b-chip").textContent = b.chip;
+      document.getElementById("b-if").textContent = b.iface;
+      document.getElementById("b-btn").textContent = "Connect & Flash " + b.name;
+      document.getElementById("step1").innerHTML = b.step1;
+      document.getElementById("step2").innerHTML = b.step2;
+      boardBtns.forEach(x => x.setAttribute("aria-pressed", String(x.dataset.board === id)));
+      try { localStorage.setItem("periscope-board", id); } catch (_) {}
+      fetch(man)
+        .then(r => r.json())
+        .then(m => {
+          document.getElementById("ver").textContent = m && m.version ? "FW " + m.version : "FW READY";
+          const part = m && m.builds && m.builds[0] && m.builds[0].parts && m.builds[0].parts[0];
+          if (part && part.path) {
+            const a = document.getElementById("bin-link");
+            a.href = part.path;
+            a.textContent = "Download " + part.path;
+          }
+        })
+        .catch(() => { document.getElementById("ver").textContent = "FW READY"; });
+    }
+    boardBtns.forEach(x => x.addEventListener("click", () => pickBoard(x.dataset.board)));
+    let startBoard = "c5";
+    try { const s = localStorage.getItem("periscope-board"); if (BOARDS[s]) startBoard = s; } catch (_) {}
+    pickBoard(startBoard);
 
     // Sync interactive theme preview (matches the 5 themes in firmware/main/obs_theme.c)
     const root = document.documentElement;

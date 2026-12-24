@@ -59,10 +59,17 @@ jobs:
       - name: Assemble the flasher
         shell: bash
         run: |
-          VER="$(git describe --tags --always --dirty)"
-          cp out/periscope-c5/periscope-c5.bin web/periscope-merged.bin
-          sed -i "s/\"version\": \"dev\"/\"version\": \"$VER\"/" web/manifest.json
-          cat web/manifest.json
+          # Each family is versioned by its own tags (c5-v*, lite-v*).
+          C5_VER="$(git describe --tags --match 'c5-v*' --always --dirty)"
+          LITE_VER="$(git describe --tags --match 'lite-v*' --always --dirty)"
+          for b in c5 cyd28 cyd35; do cp "out/periscope-$b/periscope-$b.bin" web/; done
+          cp web/periscope-c5.bin web/periscope-merged.bin   # old links
+          stamp() { sed -i "s/\"version\": \"dev\"/\"version\": \"$2\"/" "web/$1"; }
+          stamp manifest.json "$C5_VER"
+          stamp manifest-c5.json "$C5_VER"
+          stamp manifest-cyd28.json "$LITE_VER"
+          stamp manifest-cyd35.json "$LITE_VER"
+          grep -H '"version"' web/manifest*.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web

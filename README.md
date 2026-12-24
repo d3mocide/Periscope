@@ -32,7 +32,8 @@ signal classification and FPV drone detection (P5). See
 - **Live:** spectrum and waterfall around one frequency at 4, 10, 20, 40 or
   80 MS/s (up to 80 MHz wide), 512-bin FFT with averaging and peak hold. Tap
   a point to tune there; drag sideways to retune.
-- **Tune:** tap the frequency at the top of Live.
+- **Tune:** the **TUNE** button at the top right of Live (the whole header
+  strip opens it).
   - Type a frequency on the keypad, or pick a preset channel:
     - Wi-Fi 2.4 GHz.
     - Bluetooth LE advertising.
@@ -129,7 +130,9 @@ Lite releases are tagged `lite-v*`.
 
 1. Open the [web flasher](https://d3frag.net/periscope/) in Chrome or
    Edge.
-2. Plug the board in with a USB-C data cable and click **Connect**.
+2. Pick your board (NM-CYD-C5, CYD 2.8" or ESP32-32E 3.5"). Plug it in
+   with a USB data cable and click **Connect**. Lite boards show up as a
+   CH340 serial port.
 3. Choose **Install**. On first boot the board asks for a touch calibration.
 
 If the port doesn't show up, hold **BOOT**, tap **RESET**, release **BOOT**,
