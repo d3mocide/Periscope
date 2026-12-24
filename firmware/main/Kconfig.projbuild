@@ -1,0 +1,23 @@
+menu "Periscope board"
+
+    choice PERISCOPE_BOARD
+        prompt "Board"
+        default PERISCOPE_BOARD_NM_CYD_C5 if IDF_TARGET_ESP32C5
+        default PERISCOPE_BOARD_CYD28 if IDF_TARGET_ESP32
+        help
+            The board layer: pins, display, touch, LED and console.
+
+        config PERISCOPE_BOARD_NM_CYD_C5
+            bool "NM-CYD-C5 (ESP32-C5, 2.4 + 5 GHz)"
+            depends on IDF_TARGET_ESP32C5
+
+        config PERISCOPE_BOARD_CYD28
+            bool "Periscope Lite: ESP32-2432S028R 2.8in CYD"
+            depends on IDF_TARGET_ESP32
+
+        config PERISCOPE_BOARD_CYD35
+            bool "Periscope Lite: ESP32-32E 3.5in (E32R35T)"
+            depends on IDF_TARGET_ESP32
+    endchoice
+
+endmenu

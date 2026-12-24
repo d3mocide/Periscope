@@ -1,0 +1,2 @@
+# Periscope Lite on the ESP32-32E 3.5" (E32R35T). Use with tools/build.sh cyd35.
+CONFIG_PERISCOPE_BOARD_CYD35=y

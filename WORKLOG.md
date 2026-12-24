@@ -4,6 +4,34 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Lite step 1: chip and board layers, per-board builds
+
+**Why:** Will started Periscope Lite (D-1 updated), from
+`docs/esp32-capture-mechanism.md` and `docs/hardware/esp32-lite-boards.md`.
+
+**What:**
+- **Board layer:** `board.h` picks `boards/<board>.h` from a Kconfig choice
+  (`main/Kconfig.projbuild`: NM-CYD-C5, CYD28, CYD35).
+  - The C5 header is the old `board_pins.h` plus capability flags.
+  - The Lite headers carry LCDwiki pins, all UNVERIFIED.
+- **Chip layer:** `capture.c` → `capture_esp32c5.c`, and the CMake file
+  picks `capture_<target>.c`. `components/bank1_guard` → `capture_guard`, with
+  one reserve + linker guard per target. The ESP32 pair protects the window
+  0x3ffe8000-0x3fff8000 and its IRAM alias at 0x400a8000.
+- **Config:** `sdkconfig.defaults` (shared) + `sdkconfig.defaults.<target>`
+  + `boards/<board>.defaults`. `tools/build.sh <board> [flash <port>]` builds
+  in `firmware/build-<board>/` and writes a merged `periscope-<board>.bin`.
+- **CI:** a board matrix (C5 only until Lite compiles). The flasher takes the
+  C5 image. Release tags per family: `c5-v*`, `lite-v*`.
+- **Boards:** identified and factory flash backed up; see the bench log in
+  `docs/hardware/esp32-lite-boards.md`.
+
+**Check:** a fresh `tools/build.sh c5` gives an sdkconfig identical to the old
+local one (apart from the new board option), `_bss_end` 0x4081e360. Flashed:
+live 49.9 fps, pan 5G 5.5 sweeps/s, Find 65 fps.
+
+---
+
 ## 2026-12-24 — Spec 1dcb58d: 5 GHz driver step, manual gain, panorama to 5850
 
 **Why:** the spec author answered open questions 3 and 4 and R-4.

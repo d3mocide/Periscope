@@ -121,10 +121,13 @@ Needs [ESP-IDF v5.5.6](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp
 
 ```sh
 . ~/esp/esp-idf/export.sh
-cd firmware
-idf.py build
-idf.py -p /dev/ttyACM0 flash monitor
+tools/build.sh c5                       # NM-CYD-C5
+tools/build.sh c5 flash /dev/ttyACM0    # build and flash
 ```
+
+Each board builds in `firmware/build-<board>/` with its own config. The boards
+are `c5`, plus `cyd28` and `cyd35` for Periscope Lite, which is in bring-up.
+Releases are tagged per firmware family: `c5-v*` and `lite-v*`.
 
 The build fails on purpose if any transmit function is linked in
 (`tools/check_no_tx.py`), or if static data reaches the memory bank that

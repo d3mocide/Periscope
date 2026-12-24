@@ -1,0 +1,13 @@
+# Periscope Lite (original ESP32) only. Loaded after sdkconfig.defaults when the
+# target is esp32. docs/esp32-capture-mechanism.md section 2.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+# 1.5 MB app partition: the 1 MB default is too tight for this image.
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+# Single core as ESP-SDR builds it, until spec open question 2 is answered.
+CONFIG_FREERTOS_UNICORE=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# Keep IRAM below the capture window's alias (0x400a8000).
+CONFIG_ESP_PHY_IRAM_OPT=n
+# CH340 USB-serial on UART0.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESPTOOLPY_FLASHFREQ_40M=y

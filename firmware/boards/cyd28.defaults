@@ -1,0 +1,2 @@
+# Periscope Lite on the ESP32-2432S028R 2.8" CYD. Use with tools/build.sh cyd28.
+CONFIG_PERISCOPE_BOARD_CYD28=y

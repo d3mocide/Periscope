@@ -1,0 +1,2 @@
+# NM-CYD-C5. Use with tools/build.sh c5.
+CONFIG_PERISCOPE_BOARD_NM_CYD_C5=y

@@ -1,10 +1,3 @@
-# Periscope P0 bring-up defaults. Target: esp32c5 (set with `idf.py set-target esp32c5`).
-
-# NM-CYD-C5: ESP32-C5-WROOM-1, 16 MB flash, 8 MB PSRAM
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
-CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_QUAD=y
-CONFIG_SPIRAM_USE_MALLOC=y
 
 # FAT on SD: long file names on the heap, not in .bss
 CONFIG_FATFS_LFN_HEAP=y
@@ -17,9 +10,6 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # trig_tx_frame (bench 2026-12-23), so we drive the dump registers directly.
 CONFIG_ESP_PHY_ENABLE_CERT_TEST=n
 
-# Console on the native USB port (the one we use), so the host can send commands.
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
-
 # Keep Wi-Fi code out of IRAM: statics must stay below bank 1.
 CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_EXTRA_IRAM_OPT=n
@@ -28,7 +18,6 @@ CONFIG_ESP_WIFI_SLP_IRAM_OPT=n
 CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
 CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n
 CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
-CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 
 # Wi-Fi driver buffers at their minimum (heap budget, WORKLOG 2026-12-25).
 # The driver only powers and tunes the receiver: mode NULL, no association,
@@ -51,6 +40,3 @@ CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
 # Main task (scanner) had 584 B of stack left after every mode (`tasks`,
 # 2026-12-25): give it 1 KB more. The heap has room since the Wi-Fi cut.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=4608
-# Chip target: without this a fresh clone builds for the original ESP32
-# and fails (found with a clean CI-style build, 2026-12-25).
-CONFIG_IDF_TARGET="esp32c5"
