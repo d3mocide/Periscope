@@ -5,6 +5,7 @@
 #include "board_pins.h"
 #include "bus_lock.h"
 #include "display.h"
+#include "extras.h"
 #include "sdcard.h"
 #include "touch.h"
 #include "touch_cal.h"
@@ -61,12 +62,50 @@ static void test_pattern(void)
 {
     display_text(2, 2, "TL", COLOR_WHITE, COLOR_BLACK, 1);
     display_text(8, 16, "PERISCOPE P0", COLOR_YELLOW, COLOR_BLACK, 3);
-    display_fill(8, 120, 40, 40, COLOR_RED);
-    display_fill(56, 120, 40, 40, COLOR_GREEN);
-    display_fill(104, 120, 40, 40, COLOR_BLUE);
-    display_text(22, 164, "R", COLOR_WHITE, COLOR_BLACK, 2);
-    display_text(70, 164, "G", COLOR_WHITE, COLOR_BLACK, 2);
-    display_text(118, 164, "B", COLOR_WHITE, COLOR_BLACK, 2);
+    display_fill(8, 134, 40, 38, COLOR_RED);
+    display_fill(56, 134, 40, 38, COLOR_GREEN);
+    display_fill(104, 134, 40, 38, COLOR_BLUE);
+    display_text(22, 176, "R", COLOR_WHITE, COLOR_BLACK, 2);
+    display_text(70, 176, "G", COLOR_WHITE, COLOR_BLACK, 2);
+    display_text(118, 176, "B", COLOR_WHITE, COLOR_BLACK, 2);
+}
+
+#define LED_LEVEL 40   // WS2812 is very bright; 40/255 is plenty
+
+static uint8_t s_i2c_found[8];
+static int s_i2c_n;
+
+static void show_i2c(const uint8_t *found, int n)
+{
+    char buf[40];
+    if (found != s_i2c_found) {
+        s_i2c_n = n;
+        for (int i = 0; i < n && i < 8; i++) s_i2c_found[i] = found[i];
+    }
+    if (n < 0) {
+        snprintf(buf, sizeof buf, "I2C    ERROR");
+    } else if (n == 0) {
+        snprintf(buf, sizeof buf, "I2C    NONE");
+    } else {
+        int len = snprintf(buf, sizeof buf, "I2C   ");
+        for (int i = 0; i < n && i < 3; i++) len += snprintf(buf + len, sizeof buf - len, " %02X", found[i]);
+        if (n > 3) snprintf(buf + len, sizeof buf - len, " +%d", n - 3);
+    }
+    display_text(8, 114, buf, n > 0 ? COLOR_GREEN : COLOR_GREY, COLOR_BLACK, 2);
+}
+
+// BOOT press cycles the RGB LED: off, red, green, blue, white, off ...
+static void led_cycle(void)
+{
+    static int step;
+    static const uint8_t c[5][3] = {
+        { 0, 0, 0 }, { LED_LEVEL, 0, 0 }, { 0, LED_LEVEL, 0 }, { 0, 0, LED_LEVEL }, { LED_LEVEL, LED_LEVEL, LED_LEVEL },
+    };
+    static const char *name[5] = { "off", "red", "green", "blue", "white" };
+    step = (step + 1) % 5;
+    rgb_led_set(c[step][0], c[step][1], c[step][2]);
+    speaker_beep(step == 0 ? 660 : 990, 40);
+    ESP_LOGI(TAG, "RGB LED %s", name[step]);
 }
 
 static void nvs_up(void)
@@ -112,6 +151,27 @@ void app_main(void)
     status_line(1, "SD", sd_err);
     esp_err_t sdt_err = sd_err == ESP_OK ? sdcard_selftest() : sd_err;
     status_line(2, "SD R/W", sdt_err);
+    // Extras: speaker chirp, RGB LED colour check, I2C scan on CN1.
+    esp_err_t spk_err = speaker_init();
+    if (spk_err == ESP_OK) {
+        speaker_beep(880, 80);
+        speaker_beep(1320, 80);
+    }
+    esp_err_t led_err = rgb_led_init();
+    if (led_err == ESP_OK) {
+        const uint8_t seq[3][3] = { { LED_LEVEL, 0, 0 }, { 0, LED_LEVEL, 0 }, { 0, 0, LED_LEVEL } };
+        for (int i = 0; i < 3; i++) {
+            rgb_led_set(seq[i][0], seq[i][1], seq[i][2]);
+            vTaskDelay(pdMS_TO_TICKS(300));
+        }
+        rgb_led_set(0, 0, 0);
+    }
+    uint8_t i2c_found[8];
+    int i2c_n = i2c_scan(i2c_found, 8);
+    show_i2c(i2c_found, i2c_n);
+    ESP_LOGI(TAG, "extras: speaker=%s led=%s i2c_devices=%d",
+             esp_err_to_name(spk_err), esp_err_to_name(led_err), i2c_n);
+
     ESP_LOGI(TAG, "P0 result: display=%s touch=%s sd_mount=%s sd_rw=%s",
              esp_err_to_name(disp_err), esp_err_to_name(touch_err),
              esp_err_to_name(sd_err), esp_err_to_name(sdt_err));
@@ -127,6 +187,7 @@ void app_main(void)
         status_line(0, "TOUCH", touch_err);
         status_line(1, "SD", sd_err);
         status_line(2, "SD R/W", sdt_err);
+        show_i2c(s_i2c_found, s_i2c_n);
     } else if (touch_err == ESP_OK) {
         ESP_LOGI(TAG, "touch calibration loaded from NVS");
     }
@@ -154,6 +215,7 @@ void app_main(void)
         if (b != last_btn) {
             ESP_LOGI(TAG, "BOOT button %s", b ? "released" : "pressed");
             last_btn = b;
+            if (!b) led_cycle();
         }
         vTaskDelay(pdMS_TO_TICKS(20));   // single core: always yield
     }

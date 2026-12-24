@@ -2,7 +2,9 @@
 
 **Status: partly bench-verified (2026-12-23).** Pins tagged `[bench 2026-12-23]`
 were checked on our board with the P0 firmware; untagged pins are still
-unverified. Every pin below comes second-hand from the CYM
+unverified. Still unverified: GPS 4/5 (no GPS fitted), I²C 8/9 (scanned 2026-12-23
+with internal pull-ups, nothing attached, 0 devices, so no evidence either way),
+GPIO0's use. Every pin below comes second-hand from the CYM
 project's `NM-CYD-C5-pinmap.md`
 (https://github.com/JimGat/CYM, read 2026-12-23). That file says it was
 cross-checked against the vendor's `User_Setup-NM-CYD-C5.h`. The vendor repo it
@@ -62,8 +64,8 @@ The display, touch and SD **share one SPI bus**.
 | 23 | Display CS | `[bench 2026-12-23]` panel draws with SD and touch on the same bus |
 | 24 | Display DC | `[bench 2026-12-23]` |
 | 25 | Display backlight | strapping pin. `[bench 2026-12-23]` high = on, low = off |
-| 26 | Speaker amp input, P1-3 | strapping pin |
-| 27 | WS2812 LED | strapping pin |
+| 26 | Speaker amp input, P1-3 | strapping pin. `[bench 2026-12-23]` LEDC square wave (25 % duty, 660–1320 Hz) audible from a speaker on the 2-pin "Speak" header |
+| 27 | WS2812 LED | strapping pin. `[bench 2026-12-23]` RMT at 10 MHz, GRB order, single LED; red/green/blue/white/off all correct |
 | 28 | **BOOT button** | strapping pin (C5 boot mode). `[bench 2026-12-23]` active low, clean edges |
 
 Display reset is tied to the board reset, not a GPIO (unverified; P0 uses

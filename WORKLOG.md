@@ -4,6 +4,27 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-23 — Board extras: RGB LED, speaker, I²C scan; D-3 decided
+
+- **D-3 decided** (Will): boot calibration is the one accepted emission.
+- **WS2812 (GPIO27):** RMT TX at 10 MHz with the IDF bytes encoder
+  (0 = 0.3/0.9 µs, 1 = 0.9/0.3 µs), GRB, latch > 50 µs. Brightness 40/255.
+  Boot blinks R, G, B; each BOOT press steps off → red → green → blue →
+  white → off. Will confirmed every colour and that it turns off. Bench-tagged.
+- **Speaker (GPIO26 → SC8002B):** LEDC square wave, 25 % duty. Two-note
+  chirp at boot and a click per BOOT press. Will heard both, speaker on the
+  2-pin "Speak" header. Bench-tagged.
+- **I²C (CN1, SCL 8 / SDA 9):** probe of 0x08–0x77 with internal pull-ups:
+  0 devices. Nothing is attached (Will: the "I2C speaker" was the 2-pin
+  speaker), so 8/9 stay unverified.
+- No GPS fitted; the other Grove connector and FPC2 have nothing attached.
+- One USB drop right after an LED cycle: Will had pressed RST. Not a
+  brown-out. The serial logger now survives reconnects.
+- Statics now: `_iram_end` 0x4080f900, `_data_end` 0x40811aa4,
+  `_bss_end` 0x40812bf0 (limit 0x40820000, headroom 54,288 bytes).
+
+---
+
 ## 2026-12-23 — P0 bring-up on hardware
 
 **Board:** NM-CYD-C5 (PCB also says ESP32-2432S028, display TPM408-2.8),

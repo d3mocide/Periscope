@@ -12,8 +12,8 @@ hardware where the gate says so.
   backlight working, all on one SPI lock.
 - [ ] Verify every pin in `docs/hardware/nm-cyd-c5.md` and tag each one
   bench-verified.
-  (2026-12-23: the display, touch, SD, backlight and BOOT pins are done; GPIO0 is not BOOT.
-  GPS 4/5, I²C 8/9, speaker 26 and WS2812 27 are left, each needing its own test.)
+  (2026-12-23: the display, touch, SD, backlight, BOOT, speaker and WS2812 pins are done;
+  GPIO0 is not BOOT. GPS 4/5 has no GPS fitted, and I²C 8/9 has no device attached.)
 
 **Gate:** text on the display, touch coordinates logged, a file written to SD
 and read back, and the pin table updated with bench tags. **Met 2026-12-23**

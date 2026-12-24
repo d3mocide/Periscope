@@ -27,3 +27,9 @@
 // BOOT button, active low. It is GPIO28 (the C5 boot strap), not GPIO0 as
 // the second-hand pin map said: GPIO0 never changed when it was pressed.
 #define PIN_BOOT_BTN        GPIO_NUM_28  // bench 2026-12-23
+
+// Extras (P0 follow-up)
+#define PIN_RGB_LED         GPIO_NUM_27  // bench 2026-12-23 (strapping pin) WS2812, GRB
+#define PIN_SPEAKER         GPIO_NUM_26  // bench 2026-12-23 (strapping pin) SC8002B amp input, P1-3
+#define PIN_I2C_SCL         GPIO_NUM_8   // UNVERIFIED (nothing attached to scan) CN1, also P1-2 and FPC2
+#define PIN_I2C_SDA         GPIO_NUM_9   // UNVERIFIED CN1, also FPC2
