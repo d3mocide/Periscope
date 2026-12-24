@@ -5,7 +5,7 @@
 #include "touch_cal.h"
 
 // Runs forever on the calling task. cal may be NULL if touch failed.
-void scanner_run(const touch_cal_t *cal);
+void scanner_run(touch_cal_t *cal);
 
 // Sets rate and averaging by table index (from the host console). Returns
 // false if either index is out of range.
@@ -22,6 +22,9 @@ bool scanner_find(int32_t khz);
 // Bench: forces the panorama FFT size (2^log2n points, 5-9; 0 = automatic).
 // Applies from the next plan (pan command or band change).
 void scanner_pan_fft(int log2n);
+
+// Bench: a tap at screen (x, y), handled like a touch press.
+bool scanner_tap(int x, int y);
 
 // Host bench: prints the panorama columns and peak hold (@PAN/@COL/@HOLD).
 void scanner_dump(void);

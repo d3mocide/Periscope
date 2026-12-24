@@ -4,6 +4,49 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-25 — Main menu, settings and about screens
+
+**Why:** Will asked for a main menu. Before this, the device booted straight
+into live mode and the controls were hidden (long presses, BOOT).
+
+**Screens** (`menu.c`, own portrait layout):
+- **Home:** five full-width tiles: LIVE, PANORAMA, FIND (on the last target),
+  SETTINGS, ABOUT.
+- **Settings:**
+  - start in LAST mode or the MENU;
+  - Find beeps on/off (the default for TONE);
+  - Find LED on/off;
+  - flip the screen;
+  - recalibrate touch (the four-target routine, saved).
+- **About:** version, build date, board and radio range, then uptime and
+  internal RAM free/lowest and PSRAM free, refreshed every second.
+  Receive-only notice.
+
+**Buttons** in live and pan are now 4×2 (60 px wide). Slot 6 is FIND (Find on
+the strongest column shown) and slot 7 is MENU, in both modes. Find's BACK
+returns to wherever Find was opened from, the menu included.
+
+**Start-up:** the menu on first boot, or always if START is set to MENU.
+Otherwise the last of live/pan (and the pan band) is resumed.
+- `settings.c` keeps these as one-byte NVS keys and writes only on change, so
+  mode switches don't wear the flash.
+- The live frequency isn't saved; it starts at 2437 MHz.
+
+**Bench** (no touch here: new `tap <x> <y>` console command injects a press):
+- Menu → Live → Menu → Pan → FIND → BACK (pan) → Menu → Settings, toggle,
+  toggle → BACK → About → BACK → Find tile → BACK (menu): every step landed in
+  the right mode and screen.
+- After a reset the board resumed the panorama, 2.4 band.
+- Internal heap after the run: 18043 free (224 bytes less than before, NVS
+  entry bookkeeping for the new keys), lowest 15924, unchanged.
+- The orientation is now known on the board ("upright variant 0"), so boot
+  no longer waits 20 s.
+
+**Not checked:** how the screens look. The layout, text fit and colours need
+Will's eyes.
+
+---
+
 ## 2026-12-25 — Faster wide-band panorama (smaller FFT per band)
 
 **Why:** Will found 2.4W and 5G "slow as all heck" (4.9 and 3.3 sweeps/s at

@@ -8,12 +8,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Takes over the screen below the two status lines... and all of it, really.
+// Takes over the whole screen. Beeps and LED start from the saved settings.
 void find_enter(int32_t target_khz);
+// Draws the Find screen again (after the screen was turned), keeping state.
+void find_redraw(void);
 // One measurement and redraw. Call repeatedly while in find mode.
 void find_frame(void);
 // A tap at screen (x, y). Returns false when the user pressed BACK.
 bool find_tap(int x, int y);
 // Stops the tone and the LED.
 void find_exit(void);
+// Last target, 0 before Find was first used.
 int32_t find_target_khz(void);

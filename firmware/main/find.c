@@ -8,6 +8,7 @@
 #include "display.h"
 #include "dsp.h"
 #include "extras.h"
+#include "settings.h"
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -44,7 +45,7 @@ static const uint16_t BW_KHZ[] = { 200, 1000, 5000 };
 static struct {
     int32_t target, lo;         // kHz
     int bw;                     // index into BW_KHZ
-    bool tone;
+    bool tone, led;
     int16_t snr, disp, peak;    // dB*10 over the floor (raw, smoothed, held)
     int16_t floor;
     uint8_t gmin, gmax;
@@ -162,7 +163,14 @@ void find_enter(int32_t target_khz)
     f.hits = 0;
     for (int i = 0; i < F_WIN; i++) f.ring[i] = 0;
     f.t_win = esp_timer_get_time();
+    f.tone = settings_get(SET_FIND_BEEP, 0) != 0;
+    f.led = settings_get(SET_FIND_LED, 1) != 0;
     retarget(target_khz);
+    find_redraw();
+}
+
+void find_redraw(void)
+{
     display_fill(0, 0, DISPLAY_W, HIST_Y, COLOR_BLACK);
     display_fill(0, HIST_Y, DISPLAY_W, HIST_H, COLOR_BLACK);
     display_scroll_area(HIST_Y, HIST_H);
@@ -210,7 +218,7 @@ static void audio_led(int64_t now)
     const int v = f.disp < 0 ? 0 : (f.disp > F_DB10_FULL ? F_DB10_FULL : f.disp);
     const uint16_t c = heat(v);
     // RGB565 -> 8-bit, dimmed (the WS2812 is very bright)
-    rgb_led_set(((c >> 11) & 0x1f) * 40 / 31, ((c >> 5) & 0x3f) * 40 / 63, (c & 0x1f) * 40 / 31);
+    if (f.led) rgb_led_set(((c >> 11) & 0x1f) * 40 / 31, ((c >> 5) & 0x3f) * 40 / 63, (c & 0x1f) * 40 / 31);
     if (!f.tone) return;
     // Geiger-style: a 25 ms beep, faster and higher as the signal gets stronger.
     if (f.beeping && now >= f.t_beep_off) {

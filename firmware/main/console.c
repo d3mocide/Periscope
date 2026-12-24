@@ -157,6 +157,9 @@ static void cmd(char *line)
         const int l = atoi(argv[1]);
         if (l == 0 || (l >= 5 && l <= 9)) { scanner_pan_fft(l); printf("@OK panfft\n"); }
         else printf("@ERR panfft <0 | 5-9>\n");
+    } else if (!strcmp(argv[0], "tap") && argc == 3) {
+        bool ok = scanner_tap(atoi(argv[1]), atoi(argv[2]));
+        printf(ok ? "@OK tap\n" : "@ERR tap <x 0-239> <y 0-319>\n");
     } else if (!strcmp(argv[0], "find") && argc == 2) {
         // P4 find on one frequency: find <khz>
         bool ok = scanner_find(strtol(argv[1], NULL, 0));
@@ -208,7 +211,7 @@ static void cmd(char *line)
     } else if (!strcmp(argv[0], "ping")) {
         printf("@OK pong mhz=%lu\n", (unsigned long)capture_tuned_mhz());
     } else {
-        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | find <khz> | tcap <mhz> <div> <n> [us] | heap | ping\n");
+        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | find <khz> | tap <x> <y> | tcap <mhz> <div> <n> [us] | heap | ping\n");
     }
     fflush(stdout);
 }

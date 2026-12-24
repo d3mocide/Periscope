@@ -10,6 +10,8 @@
 #include "dsp.h"
 #include "orient.h"
 #include "find.h"
+#include "menu.h"
+#include "settings.h"
 #include "touch.h"
 
 #include "driver/gpio.h"
@@ -30,9 +32,9 @@ static const char *TAG = "scan";
 #define WF_H        152
 #define BTN_Y       (WF_Y + WF_H)          // 272
 #define BTN_ROWS    2
-#define BTN_COLS    3
+#define BTN_COLS    4
 #define BTN_N       (BTN_ROWS * BTN_COLS)
-#define BTN_W       (DISPLAY_W / BTN_COLS) // 80
+#define BTN_W       (DISPLAY_W / BTN_COLS) // 60
 #define BTN_H       ((DISPLAY_H - BTN_Y) / BTN_ROWS)   // 24
 #define LONG_PRESS_US 1000000              // BOOT held this long turns the screen
 
@@ -69,7 +71,7 @@ static const uint8_t PAN_AVGS[] = { 1, 2, 4, 8 };
 #define PAN_USE_KHZ    9000     // usable |offset| from the LO: flat to +-2 dB (bench), Nyquist spur beyond
 #define PAN_GUARD_KHZ  250      // the DC blocker's notch around the LO
 
-typedef enum { MODE_LIVE, MODE_PAN, MODE_FIND } scan_mode_t;
+typedef enum { MODE_LIVE, MODE_PAN, MODE_FIND, MODE_MENU } scan_mode_t;
 #define FIND_PRESS_US 600000     // hold on the spectrum or waterfall this long to open Find
 
 typedef struct {
@@ -101,6 +103,14 @@ static const uint16_t NODATA_WF = DISPLAY_BE(RGB565(36, 20, 20));
 static volatile int s_req_rate = -1, s_req_avg = -1;   // console requests (live)
 static volatile int s_req_band = -1, s_req_pavg = -1;  // console requests (pan)
 static volatile int32_t s_req_find;                    // console request (find), kHz
+static volatile int s_req_tap = -1;                    // console tap, y * 1000 + x (bench)
+
+bool scanner_tap(int x, int y)
+{
+    if (x < 0 || x >= DISPLAY_W || y < 0 || y >= DISPLAY_H) return false;
+    s_req_tap = y * 1000 + x;
+    return true;
+}
 
 static void make_palette(void)
 {
@@ -229,6 +239,8 @@ static void draw_buttons(void)
         snprintf(lab[2], sizeof lab[2], "%s", st.hold ? "HOLD" : "hold");
         snprintf(lab[5], sizeof lab[5], "LIVE");
     }
+    snprintf(lab[6], sizeof lab[6], "FIND");   // Find on the strongest signal shown
+    snprintf(lab[7], sizeof lab[7], "MENU");
     for (int i = 0; i < BTN_N; i++) {
         const int x = (i % BTN_COLS) * BTN_W, y = BTN_Y + (i / BTN_COLS) * BTN_H;
         const bool on = lab[i][0] != 0;
@@ -268,6 +280,7 @@ static void retune(uint32_t mhz)
 static void enter_live(uint32_t mhz)
 {
     st.mode = MODE_LIVE;
+    settings_set(SET_LAST_MODE, 0);
     clear_traces();
     redraw_chrome();
     retune(mhz);
@@ -278,6 +291,8 @@ static void build_plan(void);
 static void enter_pan(void)
 {
     st.mode = MODE_PAN;
+    settings_set(SET_LAST_MODE, 1);
+    settings_set(SET_LAST_BAND, (uint8_t)st.band);
     build_plan();
     clear_traces();
     redraw_chrome();
@@ -292,10 +307,26 @@ static void enter_find(int32_t khz)
     find_enter(khz);
 }
 
+static int32_t find_default_khz(void)
+{
+    const int32_t k = find_target_khz();
+    return k ? k : 2437000;
+}
+
+static void enter_menu(menu_screen_t screen)
+{
+    if (st.mode == MODE_FIND) find_exit();
+    st.mode = MODE_MENU;
+    st.paused = false;
+    menu_show(screen, find_default_khz());
+}
+
 static void leave_find(void)
 {
     find_exit();
-    if (st.find_from == MODE_PAN) {
+    if (st.find_from == MODE_MENU) {
+        enter_menu(MENU_HOME);
+    } else if (st.find_from == MODE_PAN) {
         enter_pan();
     } else {
         const int32_t khz = find_target_khz();
@@ -343,8 +374,35 @@ static int32_t x_to_khz(int x)
     return (int32_t)st.mhz * 1000 + (int32_t)((int64_t)(2 * x + 1 - DISPLAY_W) * RATE_MSPS[st.rate] * 1000 / (2 * DISPLAY_W));
 }
 
+static int peak_column(bool skip_centre);
+static touch_cal_t *s_cal;
+
+static void on_menu_tap(int x, int y)
+{
+    switch (menu_tap(x, y)) {
+    case MENU_GO_LIVE: enter_live(st.mhz); break;
+    case MENU_GO_PAN: enter_pan(); break;
+    case MENU_GO_FIND: enter_find(find_default_khz()); break;
+    case MENU_DO_FLIP:
+        orient_toggle_flip();
+        menu_show(MENU_SETTINGS, find_default_khz());
+        break;
+    case MENU_DO_CALIBRATE:
+        if (s_cal && touch_cal_run(s_cal) == ESP_OK) {
+            ESP_LOGI(TAG, "touch calibration saved: %s", esp_err_to_name(touch_cal_save(s_cal)));
+        }
+        menu_show(MENU_SETTINGS, find_default_khz());
+        break;
+    case MENU_NONE: break;
+    }
+}
+
 static void on_tap(int x, int y)
 {
+    if (st.mode == MODE_MENU) {
+        on_menu_tap(x, y);
+        return;
+    }
     if (st.mode == MODE_FIND) {
         if (!find_tap(x, y)) leave_find();
         return;
@@ -354,6 +412,15 @@ static void on_tap(int x, int y)
         if (col >= BTN_COLS) col = BTN_COLS - 1;
         if (row >= BTN_ROWS) row = BTN_ROWS - 1;
         const int i = row * BTN_COLS + col;
+        if (i == 6) {
+            const int32_t khz = x_to_khz(peak_column(st.mode == MODE_LIVE));
+            enter_find(rx_ok_khz(khz) ? khz : find_default_khz());
+            return;
+        }
+        if (i == 7) {
+            enter_menu(MENU_HOME);
+            return;
+        }
         if (st.mode == MODE_LIVE) {
             switch (i) {
             case 0: retune(st.mhz - STEPS[st.step]); break;
@@ -685,8 +752,9 @@ void scanner_dump(void)
     printf("@OK pandump\n");
 }
 
-void scanner_run(const touch_cal_t *cal)
+void scanner_run(touch_cal_t *cal)
 {
+    s_cal = cal;
     if (dsp_init() != ESP_OK) ESP_LOGE(TAG, "dsp: no memory");
     s_line = heap_caps_calloc(DISPLAY_W, 2, MALLOC_CAP_DEFAULT);
     s_plan = heap_caps_calloc(DISPLAY_W, sizeof s_plan[0], MALLOC_CAP_SPIRAM);
@@ -702,8 +770,17 @@ void scanner_run(const touch_cal_t *cal)
     make_palette();
     display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
     st.mhz = capture_tuned_mhz() ? capture_tuned_mhz() : 2437;
-    clear_traces();
-    redraw_chrome();
+    // First boot, or "start in menu": the menu. Otherwise resume the last mode.
+    const uint8_t last = settings_get(SET_LAST_MODE, 0xff);
+    if (settings_get(SET_START, 0) || last == 0xff) {
+        enter_menu(MENU_HOME);
+    } else if (last == 1) {
+        const uint8_t b = settings_get(SET_LAST_BAND, 0);
+        st.band = b < sizeof BANDS / sizeof BANDS[0] ? b : 0;
+        enter_pan();
+    } else {
+        enter_live(st.mhz);
+    }
 
     bool was_pressed = false, press_pending = false;
     int press_x = 0, press_y = 0;
@@ -725,7 +802,7 @@ void scanner_run(const touch_cal_t *cal)
             const int64_t tn = esp_timer_get_time();
             if (t.pressed && !was_pressed) {
                 touch_cal_map(cal, &t, &press_x, &press_y);
-                if (st.mode == MODE_FIND || press_y >= BTN_Y || press_y < SPEC_Y) {
+                if (st.mode == MODE_FIND || st.mode == MODE_MENU || press_y >= BTN_Y || press_y < SPEC_Y) {
                     on_tap(press_x, press_y);
                     press_pending = false;
                 } else {
@@ -750,7 +827,7 @@ void scanner_run(const touch_cal_t *cal)
             if (!b) {
                 t_btn = tnow;
                 long_done = false;
-            } else if (!long_done) {
+            } else if (!long_done && st.mode != MODE_MENU) {
                 st.paused = !st.paused;
                 ESP_LOGI(TAG, "%s", st.paused ? "paused" : "running");
                 if (st.paused) {
@@ -762,11 +839,19 @@ void scanner_run(const touch_cal_t *cal)
             long_done = true;
             orient_toggle_flip();
             if (st.mode == MODE_FIND) {
-                find_enter(find_target_khz());
+                find_redraw();
+            } else if (st.mode == MODE_MENU) {
+                menu_show(menu_screen(), find_default_khz());
             } else {
                 clear_traces();
                 redraw_chrome();
             }
+        }
+        if (s_req_tap >= 0) {
+            const int v = s_req_tap;
+            s_req_tap = -1;
+            on_tap(v % 1000, v / 1000);
+            ESP_LOGI(TAG, "tap %d,%d -> mode %d screen %d", v % 1000, v / 1000, st.mode, (int)menu_screen());
         }
         if (s_req_find > 0) {
             enter_find(s_req_find);
@@ -787,6 +872,11 @@ void scanner_run(const touch_cal_t *cal)
             continue;
         }
 
+        if (st.mode == MODE_MENU) {
+            menu_tick();
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
         if (st.mode == MODE_FIND) {
             find_frame();
             static unsigned find_n;
