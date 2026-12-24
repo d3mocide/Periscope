@@ -100,3 +100,5 @@ is flagged when it's off (count the false alarms over a set time).
 
 - PARLIO gap-free path (D-4).
 - CYD + C5 backpack (D-1).
+- Periscope Lite: the classic CYD (original ESP32), 2.4 GHz only. Needs its own
+  clean-room capture spec and a second firmware target (D-1).

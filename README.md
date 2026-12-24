@@ -97,8 +97,10 @@ On the NM-CYD-C5, portrait, averaging 4 unless noted:
 
 One board, no wiring. Pin notes: [docs/hardware/nm-cyd-c5.md](docs/hardware/nm-cyd-c5.md).
 
-This is the only supported board for now. Other CYD boards use the original
-ESP32, which has no capture path Periscope can use
+This is the only supported board for now. A normal CYD uses the original
+ESP32. It has a similar capture path, but only for 2.4 GHz, with different
+registers, and our clean-room spec so far covers only the C5. A 2.4 GHz-only
+"Periscope Lite" for the normal CYD is a possible later target
 ([D-1](docs/DECISIONS.md)).
 
 ## Install
