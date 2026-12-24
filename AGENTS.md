@@ -35,9 +35,11 @@ authority. Code may be shared later on purpose (both are MIT).
    - never use active scans, AP/APSTA mode, association, ESP-NOW, BLE
      advertising or connections, or raw 802.11 transmit.
 
-   The one known emission is the PHY's own boot calibration, which every
-   ESP32 Wi-Fi firmware does ([D-3](docs/DECISIONS.md)). If a task seems to
-   need any other transmit, stop and ask.
+   Accepted emissions: the PHY's own boot calibration, which every ESP32
+   Wi-Fi firmware does ([D-3](docs/DECISIONS.md)), and PHY calibration on
+   retune, e.g. spec §10 DC calibration ([D-6](docs/DECISIONS.md)). Keep
+   their TX-skip flags and log each call. If a task seems to need any other
+   transmit, stop and ask.
 3. **Statics stay below `0x40820000`.** Bank 1 belongs to the dump engine.
    Keep the linker assert. If a change makes the build fail on it, make the
    image smaller; never remove the assert.

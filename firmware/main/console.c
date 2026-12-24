@@ -95,13 +95,23 @@ static void cmd(char *line)
         uint32_t a = strtoul(argv[1], NULL, 16), v = 0;
         esp_err_t err = capture_read_reg(a, &v);
         printf("@OK rd %08lx=%08lx %s\n", (unsigned long)a, (unsigned long)v, esp_err_to_name(err));
+    } else if (!strcmp(argv[0], "dccal")) {
+        cap_dccal_t d;
+        esp_err_t err = capture_dc_cal(&d);
+        printf("@OK dccal %s mhz=%lu band=%u gain_reg=%08lx flags=%08lx/%08lx/%08lx us=%lu\n",
+               esp_err_to_name(err), (unsigned long)d.mhz, d.band, (unsigned long)d.gain_reg_before,
+               (unsigned long)d.flags_before, (unsigned long)d.flags_cal, (unsigned long)d.flags_after,
+               (unsigned long)d.call_us);
+    } else if (!strcmp(argv[0], "rxon")) {
+        capture_rx_on();
+        printf("@OK rxon\n");
     } else if (!strcmp(argv[0], "hold") && argc == 2) {
         capture_set_trigger_hold(strtoul(argv[1], NULL, 0));
         printf("@OK hold\n");
     } else if (!strcmp(argv[0], "ping")) {
         printf("@OK pong mhz=%lu\n", (unsigned long)capture_tuned_mhz());
     } else {
-        printf("@ERR unknown: tune <mhz> | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | ping\n");
+        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | ping\n");
     }
     fflush(stdout);
 }

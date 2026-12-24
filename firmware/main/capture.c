@@ -35,6 +35,16 @@ extern void phy_pbus_workmode(void);
 extern void phy_pbus_xpd_tx_off(void);
 extern void phy_pbus_xpd_rx_on(uint32_t);
 extern void phy_set_rxclk_en(uint32_t);
+// Spec section 10 (DC calibration). phy_param is 0x438 bytes; offsets are bytes.
+extern uint8_t phy_param[];
+extern void phy_set_rx_gain_cal_dc(uint32_t, uint32_t, void *, void *);
+extern void phy_adc_rate_cal_rxdc(void);
+extern void phy_set_rx_gain_table(uint32_t mhz, uint32_t);
+
+#define REG_MANUAL_GAIN  0x600a702cu   // bit 23 = manual gain force (spec section 9)
+#define PHY_FLAGS_OFF    148
+#define PHY_FLAG_TX_LOOP 0x280u        // cleared: skip the TX loopback step
+#define PHY_FLAG_DONE    0x480u
 
 // Dump control fields (spec section 3)
 #define CTRL_COUNT_MASK  0x1ffffu
@@ -85,6 +95,15 @@ esp_err_t capture_radio_init(void)
     return ESP_OK;
 }
 
+void capture_rx_on(void)
+{
+    phy_stop_tx_tone(1);
+    phy_pbus_workmode();
+    phy_pbus_xpd_tx_off();
+    phy_pbus_xpd_rx_on(1);
+    phy_set_rxclk_en(1);
+}
+
 esp_err_t capture_tune(uint32_t mhz)
 {
     if (mhz < 2000 || mhz > 6000) return ESP_ERR_INVALID_ARG;
@@ -95,6 +114,39 @@ esp_err_t capture_tune(uint32_t mhz)
     phy_pbus_xpd_rx_on(1);
     phy_set_rxclk_en(1);
     s_mhz = mhz;
+    return ESP_OK;
+}
+
+esp_err_t capture_dc_cal(cap_dccal_t *out)
+{
+    if (!s_mhz || !out) return ESP_ERR_INVALID_STATE;
+    volatile uint32_t *flags = (volatile uint32_t *)(phy_param + PHY_FLAGS_OFF);
+    memset(out, 0, sizeof *out);
+    out->mhz = s_mhz;
+    // Step 1 (force the analog channel while measuring) is not done: the spec
+    // doesn't give the wrapper's arguments (R-3 question 3).
+    out->gain_reg_before = REG32(REG_MANUAL_GAIN);
+    REG32(REG_MANUAL_GAIN) = out->gain_reg_before & ~(1u << 23);                // 2
+    out->band = phy_param[42];                                                 // 3
+    out->flags_before = *flags;                                                // 4
+    *flags = out->flags_before & ~PHY_FLAG_TX_LOOP;
+    out->flags_cal = *flags;
+    ESP_LOGI(TAG, "DC cal %lu MHz: band %u, flags %08lx -> %08lx (TX loopback skip)",
+             (unsigned long)s_mhz, out->band, (unsigned long)out->flags_before, (unsigned long)out->flags_cal);
+    int64_t t0 = esp_timer_get_time();
+    if (out->band) {                                                           // 5
+        phy_set_rx_gain_cal_dc(0, 1, phy_param + 384, phy_param + 912);
+    } else {
+        phy_set_rx_gain_cal_dc(0, 1, phy_param + 312, phy_param + 896);
+        phy_adc_rate_cal_rxdc();
+        phy_set_rx_gain_cal_dc(1, 1, phy_param + 348, phy_param + 904);
+    }
+    *flags |= PHY_FLAG_DONE;                                                   // 6
+    phy_set_rx_gain_table(s_mhz, 0);
+    out->flags_after = *flags;
+    out->call_us = (uint32_t)(esp_timer_get_time() - t0);
+    ESP_LOGI(TAG, "DC cal done in %lu us, flags %08lx", (unsigned long)out->call_us,
+             (unsigned long)out->flags_after);
     return ESP_OK;
 }
 

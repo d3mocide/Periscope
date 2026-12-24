@@ -29,11 +29,23 @@ esp_err_t capture_radio_init(void);
 // Tune the LO (spec section 7). mode 0 only for now (see WORKLOG).
 esp_err_t capture_tune(uint32_t mhz);
 uint32_t capture_tuned_mhz(void);
+// The post-tune receive-on sequence alone (spec section 7, after tuning).
+void capture_rx_on(void);
 // One snapshot by the direct sequence (spec section 3.1), into the upper
 // half of bank 1. half_out receives the whole 64 KiB half that holds the
 // capture (CAP_HALF_WORDS words).
 esp_err_t capture_snapshot(uint32_t divider, uint32_t count, uint32_t *half_out, cap_info_t *info);
 // Read a 32-bit peripheral register (0x60000000-0x600FFFFF only).
+typedef struct {
+    uint32_t mhz;
+    uint8_t band;
+    uint32_t gain_reg_before, flags_before, flags_cal, flags_after, call_us;
+} cap_dccal_t;
+
+// Per-frequency DC calibration, spec section 10 steps 2-6, at the tuned
+// frequency. May emit a brief calibration tone (accepted, D-6); the TX
+// loopback step is skipped by flag as the spec says.
+esp_err_t capture_dc_cal(cap_dccal_t *out);
 // Bench knob: how long the trigger bit stays high (us, max 1000).
 void capture_set_trigger_hold(uint32_t us);
 esp_err_t capture_read_reg(uint32_t addr, uint32_t *val);

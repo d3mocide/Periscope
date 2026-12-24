@@ -101,11 +101,11 @@ bench.
   when writing all ones), `0x600a0800` = `0x00000007`, `0x600a20b4` =
   `0x00000000` at first capture.
 
-## R-3 — Is the §10 DC calibration safe on our PHY library? (open, NOT blocking)
+## R-3 — §10 DC calibration on our PHY library (open, BLOCKING since 2026-12-23)
 
-Not blocking: a software DC blocker already removes the DC spike (see the
-WORKLOG, 2026-12-23). This is only needed if we want the PHY's own DC
-calibration as well.
+Will wants the PHY's own DC calibration as well as the software DC blocker,
+and accepted its calibration emissions (D-6). So the safety questions below
+are now informational; **question 3 blocks**.
 
 The implementer has **not** run §10, because its receive-only safety rests on
 facts the spec marks unverified for esp-phy-lib `5695f4f`:
@@ -120,3 +120,25 @@ facts the spec marks unverified for esp-phy-lib `5695f4f`:
    wrapper changes (which argument it forces, to what).
 4. Does `phy_set_chanfreq(mhz, 1)` (the mode change in §7, "reruns the full
    channel calibration") include the loopback tone?
+
+**Bench, 2026-12-23 (steps 2–6 run, step 1 skipped).** `phy_param` is 0x438
+bytes, so the offsets were taken as bytes. At 2350, 2380, 2412, 2437, 2462 and
+2484 MHz: band byte 0 (2.4 GHz path), flags word `0x008094b8` → cleared to
+`0x00809438` → `0x008094b8` after step 6, manual-gain register `0x324052e0`
+(bit 23 already clear), calls took 5.6–7.5 ms.
+
+**Result: the receiver goes dead.** Every snapshot after the call has I and Q
+constant (std 0; e.g. I = −17, Q = −22 at 2380 MHz), gain index 81. Rerunning
+the §7 post-tune sequence (`phy_stop_tx_tone(1)` … `phy_set_rxclk_en(1)`) does
+not bring it back. A full retune (`phy_set_chanfreq` + post-tune) does, but
+the DC spike is then back to its uncalibrated size (2380: 25.1 → dead → 26.7 dB;
+2484: 25.8 → dead → 32.4 dB).
+
+Most likely cause: step 1 is missing. Both `phy_set_rx_gain_cal_dc` and
+`phy_adc_rate_cal_rxdc` call `phy_chip_set_chan_ana` (link map). Please give:
+
+3a. `phy_chip_set_chan_ana`'s arguments, and exactly what the ESP-SDR wrapper
+    changes (which argument, forced to what value, and when it's active).
+3b. Anything ESP-SDR does after step 6 to put the receiver back into normal
+    receive (a retune? which call?), and whether a retune overwrites the
+    calibrated DC values.

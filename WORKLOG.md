@@ -4,6 +4,26 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-23 — P1: chip DC calibration (spec §10) tried; receiver goes dead
+
+- **D-6 decided** (Will): PHY calibration emissions on retune are accepted
+  (ISM bands, legal), extending D-3. AGENTS.md invariant 2 updated. Keep the
+  TX-skip flag and log each calibration call; no deliberate transmit features.
+- `dccal` console command = spec §10 steps 2–6. Step 1 (the
+  `phy_chip_set_chan_ana` wrapper) is not in the spec, so it was skipped.
+  `phy_param` is 0x438 bytes, so the offsets were read as bytes; band byte = 0 at
+  2.4 GHz; flags `0x008094b8` → `0x00809438` (0x280 cleared) → `0x008094b8`.
+  The calls take 5.6–7.5 ms.
+- **Failed:** after the call the receiver outputs a constant (I/Q std 0) at all
+  six test frequencies. The §7 post-tune sequence (new `rxon` command) doesn't
+  restore it; a full retune does, but the DC spike is back to uncalibrated
+  (2380 MHz: 25.1 → dead → 26.7 dB; 2484: 25.8 → dead → 32.4 dB).
+- Blocked on R-3 question 3 (`docs/spec-requests.md`). The software DC blocker
+  still works in the meantime.
+- Will unplugged the speaker; nothing depends on it.
+
+---
+
 ## 2026-12-23 — P1: DC spike measured and removed in software
 
 **Baseline** (no calibration, 3 snapshots each, 20 MS/s, centre FFT bin vs the
