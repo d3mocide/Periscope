@@ -29,6 +29,8 @@ and read back, and the pin table updated with bench tags. **Met 2026-12-23**
 - [x] Resolve spec open questions 1 and 2 on the bench. (Done = bit 18; lane =
   the formula value 0x006DA658.)
 - [ ] Per-frequency DC calibration (spec §10) checked on our PHY library.
+  (2026-12-23: not run, see R-3. A software DC blocker removes the spike instead:
+  19–32 dB down to ≤ 0 dB over neighbouring bins.)
 - [x] A check script that bans the transmit functions (spec §12) and fails
   the build if one appears.
 

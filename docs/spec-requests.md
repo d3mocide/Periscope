@@ -100,3 +100,23 @@ bench.
 - Read-backs after arming: `0x600a9c04` = `0xffe01fff` (bits 13–20 don't stick
   when writing all ones), `0x600a0800` = `0x00000007`, `0x600a20b4` =
   `0x00000000` at first capture.
+
+## R-3 — Is the §10 DC calibration safe on our PHY library? (open, NOT blocking)
+
+Not blocking: a software DC blocker already removes the DC spike (see the
+WORKLOG, 2026-12-23). This is only needed if we want the PHY's own DC
+calibration as well.
+
+The implementer has **not** run §10, because its receive-only safety rests on
+facts the spec marks unverified for esp-phy-lib `5695f4f`:
+
+1. Step 4: is the flags word still the `uint32_t` at `phy_param + 148` in
+   `5695f4f`, and does clearing `0x280` still skip every transmit / loopback
+   step inside `phy_set_rx_gain_cal_dc` and `phy_adc_rate_cal_rxdc`? (Our link
+   map shows `phy_rx_cal.o` references `phy_start_tx_tone_step`.) Is `+148` a
+   byte offset? Is `phy_param[42]` a byte?
+2. Does `phy_set_rx_gain_table(mhz, 0)` transmit?
+3. Step 1: the signature of `phy_chip_set_chan_ana` and what the link-time
+   wrapper changes (which argument it forces, to what).
+4. Does `phy_set_chanfreq(mhz, 1)` (the mode change in §7, "reruns the full
+   channel calibration") include the loopback tone?

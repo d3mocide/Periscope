@@ -4,6 +4,38 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-23 — P1: DC spike measured and removed in software
+
+**Baseline** (no calibration, 3 snapshots each, 20 MS/s, centre FFT bin vs the
+median of bins 4–40 either side, `tools/periscope_cap.py` `dc_spike_db`):
+quiet frequencies at gain index 80 show **19–32 dB** spikes (mean offset 10–30
+codes, noise ~20 RMS): 2350 26.6, 2380 21.7, 2484 29.6 dB. Busy Wi-Fi
+channels, where AGC lowers the gain: 2412 13.3, 2437 5.4, 2462 6.4 dB.
+
+**Software removal, on the same captures:**
+
+| MHz | raw | mean removed | per-gain mean | DC blocker a=0.99 |
+|---|---|---|---|---|
+| 2350 | 26.6 | 12.8 | 12.8 | −2.3 |
+| 2380 | 21.7 | 11.2 | 11.2 | −2.2 |
+| 2412 | 13.3 | 7.6 | 7.1 | −6.6 |
+| 2437 | 5.4 | −1.4 | −4.2 | −14.1 |
+| 2462 | 6.4 | 1.5 | −2.2 | −9.5 |
+| 2484 | 29.6 | 14.3 | 9.8 | −0.5 |
+
+Mean removal leaves 10–14 dB: the offset drifts within a snapshot. A
+one-pole DC blocker, y[n] = x[n] − x[n−1] + 0.99·y[n−1] (corner ≈ 32 kHz at
+20 MS/s), after mean removal, puts the centre bin at or below its neighbours
+everywhere. Cost: a notch about ±32 kHz wide at the LO. It's pure DSP on
+received samples: no radio call.
+
+**Spec §10 not run.** Its no-transmit guarantee (clear `0x280` at
+`phy_param + 148`) is unverified on our `5695f4f` library, and `phy_rx_cal.o`
+links the tone function. Questions in `docs/spec-requests.md` R-3, marked
+not blocking.
+
+---
+
 ## 2026-12-23 — P1: first direct captures, Wi-Fi OFDM seen at 2462 MHz
 
 - **`adctrig` arguments confirmed** from the backup of the removed code:

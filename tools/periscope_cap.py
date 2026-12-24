@@ -103,6 +103,14 @@ def analyse(hdr, words, out_png, title):
     floor = float(np.median(psd_db))
     report.update(psd_peak_db_over_median=float(psd_db.max() - floor),
                   psd_peak_mhz=float(f[int(np.argmax(psd_db))]))
+    # DC spike, measured on the raw samples (no mean removal): the centre bin
+    # against the median of the bins 4-40 away on both sides.
+    raw = [x[k:k + nfft] for k in range(0, x.size - nfft + 1, nfft // 2)]
+    praw = np.mean([np.abs(np.fft.fftshift(np.fft.fft(s * win))) ** 2 for s in raw], axis=0)
+    c = nfft // 2
+    near = np.r_[praw[c - 40:c - 3], praw[c + 4:c + 41]]
+    report.update(dc_spike_db=float(10 * np.log10(praw[c] / np.median(near))),
+                  dc_mag=float(abs(x.mean())))
 
     import matplotlib
     matplotlib.use("Agg")
@@ -132,8 +140,16 @@ def main():
     ap.add_argument("--count", type=int, default=16380)
     ap.add_argument("--best", type=int, default=1, help="keep the strongest of N snapshots")
     ap.add_argument("--tag", default="")
+    ap.add_argument("--reanalyse", help="re-run the analysis on a saved .u32 (needs its .json)")
     args = ap.parse_args()
 
+    if args.reanalyse:
+        base = Path(args.reanalyse).with_suffix("")
+        meta = json.loads(base.with_suffix(".json").read_text())
+        words = np.fromfile(base.with_suffix(".u32"), dtype="<u4")
+        rep = analyse(meta["header"], words, base.with_suffix(".png"), base.name)
+        print(json.dumps(rep, indent=1))
+        return
     outdir = ROOT / "captures"
     outdir.mkdir(exist_ok=True)
     with serial.Serial(args.port, 115200, timeout=1.0) as ser:
