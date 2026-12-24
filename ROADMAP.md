@@ -49,9 +49,10 @@ removed by the software DC blocker; statics end 0x4081d3e0.
 - [x] On-device FFT (256–1024 bins, windowed, averaged), DC handling, and an
   in-band noise-floor estimate. Uses 512 bins, Hann, 4–24 averages, the P1
   DC blocker, and a median floor.
-- [x] A spectrum line and a waterfall on the ST7789. The waterfall scrolls in
-  software: hardware scroll runs along the wrong axis in landscape. It is a
-  later option and would cut the 40 ms draw time.
+- [x] A spectrum line and a waterfall on the ST7789. Portrait uses the panel's
+  hardware scroll. Landscape keeps the rows in PSRAM and redraws them in
+  software, at most every 80 ms, because the hardware scroll runs along the
+  wrong axis there.
 - [x] Touch to set the frequency, span and rate. AGC gain only; manual gain
   waits on spec open question 3.
 
