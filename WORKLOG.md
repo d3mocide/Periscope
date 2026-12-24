@@ -4,6 +4,27 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-23 — P1: chip DC calibration per R-3 runs, but doesn't reduce the spike
+
+- Spec §10 steps 0–7 in `capture_dc_cal()`: PHY lock, link-time wrap of
+  `phy_chip_set_chan_ana` (IRAM, passes through unless calibrating), counting
+  wrap of `phy_set_rx_gain_cal_dc` (staleness: `dccal_fresh` in each `@CAP`),
+  full retune at the end. Statics: `_iram_end` 0x40813e80, `_bss_end`
+  0x4081d3e0.
+- Verified: the PHY asked for 2432 MHz twice per calibration and both calls
+  were redirected to our LO; the receiver is alive after the retune; no
+  background DC re-measurement during the tests.
+- **Failed bench check:** spike at 2380 MHz 23.2 dB before → 27.5 dB after
+  (6 snapshots); 2350 25.1 → 24.3; 2484 29.6 → 22.9 (AGC busy, noisy). The
+  2.4 GHz DC tables in `phy_param` move by only ±1–2 counts between the boot
+  calibration (2432), 2380 and 2350. The offset we see isn't the one this
+  calibration corrects. Reported in `docs/spec-requests.md` (R-3, bench result).
+- Added a read-only `pp <off> <len>` console dump of `phy_param`.
+- The software DC blocker (−2 dB or lower at every test frequency) remains the
+  working fix.
+
+---
+
 ## 2026-12-23 — P1: chip DC calibration (spec §10) tried; receiver goes dead
 
 - **D-6 decided** (Will): PHY calibration emissions on retune are accepted

@@ -6,6 +6,9 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "esp_attr.h"
+#include "esp_private/phy.h"
+#include <sys/lock.h>
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -37,9 +40,39 @@ extern void phy_pbus_xpd_rx_on(uint32_t);
 extern void phy_set_rxclk_en(uint32_t);
 // Spec section 10 (DC calibration). phy_param is 0x438 bytes; offsets are bytes.
 extern uint8_t phy_param[];
-extern void phy_set_rx_gain_cal_dc(uint32_t, uint32_t, void *, void *);
 extern void phy_adc_rate_cal_rxdc(void);
+extern void phy_set_rx_gain_cal_dc(uint32_t, uint32_t, void *, void *);
 extern void phy_set_rx_gain_table(uint32_t mhz, uint32_t);
+
+// ---- Link-time wrappers (spec section 10.1; -Wl,--wrap in main/CMakeLists.txt) ----
+// phy_chip_set_chan_ana(mhz) only reprograms the RF PLL. The DC calibration
+// calls it with fixed reference frequencies (2432 MHz at 2.4 GHz); while
+// s_meas_mhz is non-zero we substitute our LO, so DC is measured where we
+// capture. Otherwise the argument passes through unchanged.
+extern void __real_phy_chip_set_chan_ana(uint32_t mhz);
+extern void __real_phy_set_rx_gain_cal_dc(uint32_t, uint32_t, void *, void *);
+static volatile uint32_t s_meas_mhz;
+static volatile uint32_t s_rxdc_calls;   // every DC measurement, ours or the PHY's own
+
+// Bench diagnostics: what the PHY asked for while we were substituting.
+#define WRAP_LOG 8
+static volatile uint32_t s_wrap_n, s_wrap_args[WRAP_LOG];
+
+void IRAM_ATTR __wrap_phy_chip_set_chan_ana(uint32_t mhz)
+{
+    uint32_t m = s_meas_mhz;
+    if (m) {
+        uint32_t n = s_wrap_n++;
+        if (n < WRAP_LOG) s_wrap_args[n] = mhz;
+    }
+    __real_phy_chip_set_chan_ana(m ? m : mhz);
+}
+
+void __wrap_phy_set_rx_gain_cal_dc(uint32_t a, uint32_t b, void *c, void *d)
+{
+    s_rxdc_calls++;
+    __real_phy_set_rx_gain_cal_dc(a, b, c, d);
+}
 
 #define REG_MANUAL_GAIN  0x600a702cu   // bit 23 = manual gain force (spec section 9)
 #define PHY_FLAGS_OFF    148
@@ -117,22 +150,27 @@ esp_err_t capture_tune(uint32_t mhz)
     return ESP_OK;
 }
 
+static uint32_t s_cal_mhz, s_cal_calls;   // our last calibration and the call count after it
+
 esp_err_t capture_dc_cal(cap_dccal_t *out)
 {
     if (!s_mhz || !out) return ESP_ERR_INVALID_STATE;
+    const uint32_t mhz = s_mhz;
     volatile uint32_t *flags = (volatile uint32_t *)(phy_param + PHY_FLAGS_OFF);
     memset(out, 0, sizeof *out);
-    out->mhz = s_mhz;
-    // Step 1 (force the analog channel while measuring) is not done: the spec
-    // doesn't give the wrapper's arguments (R-3 question 3).
+    out->mhz = mhz;
+
+    _lock_t phy_lock = phy_get_lock();                                         // 0 (interrupts stay on)
+    _lock_acquire(&phy_lock);
+    s_wrap_n = 0;
+    __real_phy_chip_set_chan_ana(mhz);                                          // 1
+    s_meas_mhz = mhz;
     out->gain_reg_before = REG32(REG_MANUAL_GAIN);
     REG32(REG_MANUAL_GAIN) = out->gain_reg_before & ~(1u << 23);                // 2
     out->band = phy_param[42];                                                 // 3
     out->flags_before = *flags;                                                // 4
     *flags = out->flags_before & ~PHY_FLAG_TX_LOOP;
     out->flags_cal = *flags;
-    ESP_LOGI(TAG, "DC cal %lu MHz: band %u, flags %08lx -> %08lx (TX loopback skip)",
-             (unsigned long)s_mhz, out->band, (unsigned long)out->flags_before, (unsigned long)out->flags_cal);
     int64_t t0 = esp_timer_get_time();
     if (out->band) {                                                           // 5
         phy_set_rx_gain_cal_dc(0, 1, phy_param + 384, phy_param + 912);
@@ -142,12 +180,34 @@ esp_err_t capture_dc_cal(cap_dccal_t *out)
         phy_set_rx_gain_cal_dc(1, 1, phy_param + 348, phy_param + 904);
     }
     *flags |= PHY_FLAG_DONE;                                                   // 6
-    phy_set_rx_gain_table(s_mhz, 0);
+    phy_set_rx_gain_table(mhz, 0);
+    s_meas_mhz = 0;
+    _lock_release(&phy_lock);
     out->flags_after = *flags;
     out->call_us = (uint32_t)(esp_timer_get_time() - t0);
-    ESP_LOGI(TAG, "DC cal done in %lu us, flags %08lx", (unsigned long)out->call_us,
-             (unsigned long)out->flags_after);
-    return ESP_OK;
+
+    esp_err_t err = capture_tune(mhz);                                         // 7: full retune
+    s_cal_mhz = mhz;
+    s_cal_calls = s_rxdc_calls;
+    out->wrap_n = s_wrap_n;
+    for (int i = 0; i < WRAP_LOG; i++) out->wrap_args[i] = s_wrap_args[i];
+    out->rxdc_calls = s_rxdc_calls;
+    ESP_LOGI(TAG, "DC cal at %lu MHz (band %u): flags %08lx -> %08lx -> %08lx, %lu us, retune %s, rxdc calls %lu",
+             (unsigned long)mhz, out->band, (unsigned long)out->flags_before, (unsigned long)out->flags_cal,
+             (unsigned long)out->flags_after, (unsigned long)out->call_us, esp_err_to_name(err),
+             (unsigned long)s_rxdc_calls);
+    return err;
+}
+
+// True if our calibration matches the tuned LO and nothing has re-measured DC since.
+bool capture_dc_cal_fresh(void)
+{
+    return s_cal_mhz && s_cal_mhz == s_mhz && s_cal_calls == s_rxdc_calls;
+}
+
+uint32_t capture_rxdc_calls(void)
+{
+    return s_rxdc_calls;
 }
 
 uint32_t capture_tuned_mhz(void)

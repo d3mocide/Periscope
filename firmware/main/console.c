@@ -30,10 +30,11 @@ static void dump(const cap_info_t *in, const uint32_t *words)
 {
     printf("@CAP mhz=%lu div=%lu count=%lu half=%d changed0=%lu first0=%lu last0=%lu "
            "changed1=%lu first1=%lu last1=%lu power=%llu call_us=%lu done_bits=%08lx pos_max=%lu clken=%08lx a0800=%08lx "
-           "owner=%08lx/%08lx/%08lx ctrl=%08lx/%08lx mode=%08lx/%08lx lane=%08lx/%08lx words=%d\n",
+           "dccal_fresh=%d rxdc_calls=%lu owner=%08lx/%08lx/%08lx ctrl=%08lx/%08lx mode=%08lx/%08lx lane=%08lx/%08lx words=%d\n",
            in->mhz, in->divider, in->count, in->half,
            in->changed[0], in->first[0], in->last[0], in->changed[1], in->first[1], in->last[1],
            (unsigned long long)in->power, in->call_us, in->done_bits, in->pos_max, in->clken, in->a0800,
+           capture_dc_cal_fresh(), (unsigned long)capture_rxdc_calls(),
            in->owner_before, in->owner_during, in->owner_after,
            in->ctrl_before, in->ctrl_after, in->mode_before, in->mode_after,
            in->lane_before, in->lane_after, CAP_HALF_WORDS);
@@ -98,10 +99,23 @@ static void cmd(char *line)
     } else if (!strcmp(argv[0], "dccal")) {
         cap_dccal_t d;
         esp_err_t err = capture_dc_cal(&d);
-        printf("@OK dccal %s mhz=%lu band=%u gain_reg=%08lx flags=%08lx/%08lx/%08lx us=%lu\n",
+        printf("@OK dccal %s mhz=%lu band=%u gain_reg=%08lx flags=%08lx/%08lx/%08lx us=%lu rxdc_calls=%lu\n",
                esp_err_to_name(err), (unsigned long)d.mhz, d.band, (unsigned long)d.gain_reg_before,
                (unsigned long)d.flags_before, (unsigned long)d.flags_cal, (unsigned long)d.flags_after,
-               (unsigned long)d.call_us);
+               (unsigned long)d.call_us, (unsigned long)d.rxdc_calls);
+        printf("@OK dccal_wrap n=%lu args=%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n", (unsigned long)d.wrap_n,
+               (unsigned long)d.wrap_args[0], (unsigned long)d.wrap_args[1], (unsigned long)d.wrap_args[2],
+               (unsigned long)d.wrap_args[3], (unsigned long)d.wrap_args[4], (unsigned long)d.wrap_args[5],
+               (unsigned long)d.wrap_args[6], (unsigned long)d.wrap_args[7]);
+    } else if (!strcmp(argv[0], "pp") && argc == 3) {
+        // read-only hex dump of phy_param bytes (bench diagnostics)
+        extern uint8_t phy_param[];
+        unsigned off = strtoul(argv[1], NULL, 0), len = strtoul(argv[2], NULL, 0);
+        if (off >= 0x438) off = 0x438;
+        if (off + len > 0x438) len = 0x438 - off;
+        printf("@OK pp %u", off);
+        for (unsigned i = 0; i < len; i++) printf(" %02x", phy_param[off + i]);
+        printf("\n");
     } else if (!strcmp(argv[0], "rxon")) {
         capture_rx_on();
         printf("@OK rxon\n");

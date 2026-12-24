@@ -179,3 +179,32 @@ source.
 Bench check to close this: with the wrapper and step 7, the DC spike at
 2380 MHz should drop well below 25 dB, and stay down across a few snapshots.
 
+**Implementer bench result on the R-3 answer (2026-12-23): calibration runs,
+the bench check fails.**
+
+- Steps 0–7 implemented: PHY lock, `-Wl,--wrap=phy_chip_set_chan_ana` (and a
+  counting wrap of `phy_set_rx_gain_cal_dc`), full retune at the end.
+- **Wrapper confirmed:** during one calibration at 2380 MHz the PHY called
+  `phy_chip_set_chan_ana` twice, both with **2432**, and both were redirected
+  to 2380. Matches §10.1.
+- **Step 7 confirmed:** the receiver is alive after the retune (RMS 16–22, as
+  before). No background re-measurement: the DC call counter moved only by
+  our own two calls.
+- **Tables change only slightly:** 2.4 GHz tables at `phy_param` +312 and
+  +896 change by ±1–2 counts (18 and 6 bytes changed for a calibration at
+  2380 after boot; 2 and 5 more for 2350). The 5 GHz table at +384 doesn't change.
+- **DC spike not reduced** (centre bin vs bins 4–40 away, 16,380 samples at
+  20 MS/s, gain index 81):
+
+  | MHz | before (3 snapshots) | after (6 snapshots over ~6 s) |
+  |---|---|---|
+  | 2380 | 23.2 dB | 27.5 dB (max 28.8) |
+  | 2350 | 25.1 dB | 24.3 dB (max 25.6) |
+  | 2484 | 29.6 dB | 22.9 dB (max 28.1; AGC busy, Wi-Fi present) |
+
+Reading: the PHY's RX DC correction barely depends on frequency here, and the
+15–25-code offset we see at gain index 81 isn't what it corrects. A software
+DC blocker removes it (WORKLOG 2026-12-23). If the spec author wants to
+pursue it: is the residual something ESPsoup's hardware DC method (open
+question 5) addresses, and does gain index 81 fall inside the 7/9 gain steps
+the calibration measures?

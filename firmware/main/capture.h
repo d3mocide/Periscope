@@ -1,6 +1,7 @@
 // Dump-engine capture (docs/c5-capture-mechanism.md). Receive-only.
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -40,12 +41,17 @@ typedef struct {
     uint32_t mhz;
     uint8_t band;
     uint32_t gain_reg_before, flags_before, flags_cal, flags_after, call_us;
+    uint32_t rxdc_calls;
+    uint32_t wrap_n, wrap_args[8];      // chan_ana calls redirected during the measurement
 } cap_dccal_t;
 
-// Per-frequency DC calibration, spec section 10 steps 2-6, at the tuned
-// frequency. May emit a brief calibration tone (accepted, D-6); the TX
-// loopback step is skipped by flag as the spec says.
+// Per-frequency DC calibration, spec section 10 steps 0-7, at the tuned
+// frequency, ending with a full retune. Calibration emissions are accepted
+// (D-6); the TX loopback step is skipped by flag as the spec says.
 esp_err_t capture_dc_cal(cap_dccal_t *out);
+// Our calibration is for the tuned LO and the PHY hasn't re-measured since.
+bool capture_dc_cal_fresh(void);
+uint32_t capture_rxdc_calls(void);
 // Bench knob: how long the trigger bit stays high (us, max 1000).
 void capture_set_trigger_hold(uint32_t us);
 esp_err_t capture_read_reg(uint32_t addr, uint32_t *val);
