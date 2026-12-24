@@ -18,6 +18,9 @@ static const char *TAG = "capture";
 #define REG_DUMP_CTRL    0x600a9004u
 #define REG_DUMP_MODE    0x600a9008u
 #define REG_DUMP_LANE    0x600a9018u
+#define REG_DUMP_CLKEN   0x600a9c04u   // dump clock enables (spec 3.1 step 3)
+#define REG_A0800        0x600a0800u   // unnamed; OR in bit 2 (spec 3.1 step 4)
+#define REG_SRC15_GATE   0x600a20b4u   // bit 0 must be clear for source 15 (step 8)
 #define REG32(a)         (*(volatile uint32_t *)(uintptr_t)(a))
 
 #define BANK1_BASE       0x40820000u
@@ -35,22 +38,25 @@ extern void phy_set_rxclk_en(uint32_t);
 
 // Dump control fields (spec section 3)
 #define CTRL_COUNT_MASK  0x1ffffu
+#define CTRL_BIT17       (1u << 17)
+#define CTRL_DONE        (1u << 18)
 #define CTRL_TRIGGER     (1u << 19)
+#define CTRL_BITS20_21   (3u << 20)
 #define CTRL_ENABLE      (1u << 31)
-#define CTRL_DONE_A      (1u << 18)    // open question 1: one of these two
-#define CTRL_DONE_B      (1u << 22)
 #define MODE_DIV_SHIFT   21
 #define MODE_DIV_MASK    (7u << MODE_DIV_SHIFT)
 #define MODE_SRC_SHIFT   17
 #define MODE_SRC_MASK    (0xfu << MODE_SRC_SHIFT)
 #define MODE_SRC_IQ      15u
-#define OWNER_BANK_SHIFT 8
-#define OWNER_BANK_MASK  (0xfu << OWNER_BANK_SHIFT)
-#define OWNER_BANK1      2u
+#define MODE_POS_MASK    0x1ffffu
+#define LANE_FIELDS_MASK 0x00ffffffu
+#define LANE_PLAIN_IQ    (24u | 25u << 6 | 26u << 12 | 27u << 18)   // = 0x006C1658
+#define LANE_ENABLE      (1u << 24)
+#define OWNER_BANK_MASK  (0xfu << 8)
+#define OWNER_BANK1      0x200u
 #define OWNER_HALF       (1u << 16)
 #define DONE_TIMEOUT_US  20000
 
-static portMUX_TYPE s_cap_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_mhz;
 static uint32_t s_trigger_hold_us;
 
@@ -103,6 +109,15 @@ static inline int sx10(uint32_t v)
     return (v & 0x200) ? (int)v - 1024 : (int)v;
 }
 
+static inline void fence(void)
+{
+    __asm__ volatile("fence" ::: "memory");
+}
+
+// Step 8: checked once per boot (every access stalls ~0.82 ms, spec section 3).
+static bool s_gate_checked;
+static uint32_t s_gate_value;
+
 esp_err_t capture_snapshot(uint32_t divider, uint32_t count, uint32_t *half_out, cap_info_t *info)
 {
     if (divider > 7 || count < 1 || count > CAP_MAX_SAMPLES || !half_out || !info) {
@@ -114,47 +129,74 @@ esp_err_t capture_snapshot(uint32_t divider, uint32_t count, uint32_t *half_out,
     info->divider = divider;
     info->count = count;
 
-    // Sentinel fill (CPU owns bank 1 here; nothing else may use it).
+    // Sentinel fill while the CPU owns bank 1.
     for (int i = 0; i < BANK1_WORDS; i++) bank1[i] = SENTINEL;
+    fence();
 
-    info->owner_before = REG32(REG_SRAM_OWNER);
+    // Spec section 3.1. Interrupts stay on (spec correction 2026-12-23): only
+    // this code ever touches bank 1, and the heap can't reach it (section 2).
+    // Only dump-engine and SRAM-owner registers are written; nothing here
+    // can transmit.
     info->ctrl_before = REG32(REG_DUMP_CTRL);
     info->mode_before = REG32(REG_DUMP_MODE);
     info->lane_before = REG32(REG_DUMP_LANE);
 
-    // Whole capture inside a critical section; bank 1 is not touched here.
-    // Only dump-engine registers are written: nothing here can transmit.
-    portENTER_CRITICAL(&s_cap_mux);
-    REG32(REG_DUMP_MODE) = (info->mode_before & ~(MODE_DIV_MASK | MODE_SRC_MASK))
-                         | (divider << MODE_DIV_SHIFT) | (MODE_SRC_IQ << MODE_SRC_SHIFT);
-    REG32(REG_SRAM_OWNER) = (info->owner_before & ~(OWNER_BANK_MASK | OWNER_HALF))
-                          | (OWNER_BANK1 << OWNER_BANK_SHIFT) | OWNER_HALF;   // upper half
+    // Arm
+    info->owner_before = REG32(REG_SRAM_OWNER);                               // 1
+    REG32(REG_DUMP_CTRL) = 0;
+    REG32(REG_DUMP_MODE) = (REG32(REG_DUMP_MODE) & ~MODE_DIV_MASK)             // 2
+                         | (divider << MODE_DIV_SHIFT);
+    REG32(REG_DUMP_CLKEN) = 0xffffffffu;                                       // 3
+    REG32(REG_A0800) |= 0x4u;                                                  // 4
+    REG32(REG_DUMP_CTRL) = count & CTRL_COUNT_MASK;                            // 5 (enable, 17, 20-21 clear)
+    REG32(REG_DUMP_LANE) = (REG32(REG_DUMP_LANE) & ~LANE_FIELDS_MASK)          // 6
+                         | LANE_PLAIN_IQ;
+    REG32(REG_DUMP_LANE) |= LANE_ENABLE;
+    REG32(REG_SRAM_OWNER) = (info->owner_before & ~(OWNER_BANK_MASK | OWNER_HALF))  // 7
+                          | OWNER_BANK1 | OWNER_HALF;
+    fence();
     info->owner_during = REG32(REG_SRAM_OWNER);
-    const uint32_t ctrl = (info->ctrl_before & ~(CTRL_COUNT_MASK | CTRL_TRIGGER)) | CTRL_ENABLE | count;
+    if (!s_gate_checked) {                                                     // 8
+        s_gate_value = REG32(REG_SRC15_GATE);
+        if (s_gate_value & 1u) {
+            REG32(REG_SRC15_GATE) = s_gate_value & ~1u;
+        }
+        s_gate_checked = true;
+        ESP_LOGI(TAG, "source-15 gate 0x600a20b4 = %08lx at first capture", (unsigned long)s_gate_value);
+    }
+    REG32(REG_DUMP_MODE) = (REG32(REG_DUMP_MODE) & ~MODE_SRC_MASK)             // 9
+                         | (MODE_SRC_IQ << MODE_SRC_SHIFT);
+    info->clken = REG32(REG_DUMP_CLKEN);
+    info->a0800 = REG32(REG_A0800);
+
+    // Go
+    uint32_t ctrl = REG32(REG_DUMP_CTRL) | CTRL_ENABLE;                        // 10
     REG32(REG_DUMP_CTRL) = ctrl;
     int64_t t0 = esp_timer_get_time();
-    REG32(REG_DUMP_CTRL) = ctrl | CTRL_TRIGGER;   // software trigger: pulse 1 then 0
+    REG32(REG_DUMP_CTRL) = ctrl | CTRL_TRIGGER;
     if (s_trigger_hold_us) esp_rom_delay_us(s_trigger_hold_us);
-    REG32(REG_DUMP_CTRL) = ctrl;
-    uint32_t c = 0, pos_max = 0;
+    REG32(REG_DUMP_CTRL) = ctrl & ~CTRL_TRIGGER;
+
+    // Wait and stop
+    uint32_t c, pos_max = 0;                                                   // 11
     int64_t t1;
     do {
         c = REG32(REG_DUMP_CTRL);
-        uint32_t pos = REG32(REG_DUMP_MODE) & 0x1ffffu;
+        uint32_t pos = REG32(REG_DUMP_MODE) & MODE_POS_MASK;
         if (pos > pos_max) pos_max = pos;
         t1 = esp_timer_get_time();
-    } while (!(c & (CTRL_DONE_A | CTRL_DONE_B)) && t1 - t0 < DONE_TIMEOUT_US);
-    info->pos_max = pos_max;
+    } while (!(c & CTRL_DONE) && t1 - t0 < DONE_TIMEOUT_US);
     info->ctrl_after = c;
-    info->mode_after = REG32(REG_DUMP_MODE);
+    info->mode_after = REG32(REG_DUMP_MODE);                                   // 12
     info->lane_after = REG32(REG_DUMP_LANE);
-    REG32(REG_DUMP_CTRL) = info->ctrl_before;     // engine back as it was
-    REG32(REG_DUMP_MODE) = info->mode_before;
-    REG32(REG_SRAM_OWNER) = info->owner_before;   // hand bank 1 back to the CPU
+    info->pos_max = pos_max;
+    REG32(REG_DUMP_CTRL) = REG32(REG_DUMP_CTRL) & ~CTRL_ENABLE;                // 13
+    REG32(REG_DUMP_CTRL) = 0;
+    REG32(REG_SRAM_OWNER) = info->owner_before;
+    fence();
     info->owner_after = REG32(REG_SRAM_OWNER);
-    portEXIT_CRITICAL(&s_cap_mux);
     info->call_us = (uint32_t)(t1 - t0);
-    info->done_bits = c & (CTRL_DONE_A | CTRL_DONE_B);
+    info->done_bits = c & CTRL_DONE;
 
     // Which half did the dump write, and how much of it?
     info->half = -1;

@@ -80,3 +80,23 @@ vendor function's own register writes.
 Your attempt skipped the clocks, `0x600a0800` and the packing register; the
 clocks are the likeliest cause. That's an inference; please verify on the
 bench.
+
+## Implementer bench results on R-1 / R-2 (2026-12-23)
+
+- **R-1, arguments actually used.** The removed code called
+  `adctrig(count - 1, 0, 0, divider * 2, 0, 0, 0, 0, 0)` with `a2` and `a3`
+  hard-coded to 0. The two runs were `cap 2 16380` and `cap 2 1000`, i.e.
+  `(16379, 0, 0, 4, 0, 0, 0, 0, 0)` and `(999, 0, 0, 4, 0, 0, 0, 0, 0)`. By §6.1
+  neither reaches a transmit-capable call. `adctrig` stays banned.
+- **R-2, §3.1 works first time** (interrupts on, no critical section):
+  `cap 2 1000` wrote exactly 1000 words at indices 0–999 of the upper half
+  (`0x40830000`), none in the lower half; control read `0x800403e8`, so
+  **bit 18 = done** (open question 1); final position 999; 52 µs for
+  1000 samples at 20 MS/s. 16,380 samples took 820 µs (expected 819 µs).
+- **Lane value (open question 2): the formula is right, the hex is not.**
+  `24 | 25<<6 | 26<<12 | 27<<18` is `0x006DA658`, not `0x006C1658` as §3 and
+  §3.1 print. We wrote the formula value; lane read back `0x016DA658` and the
+  captures are clean I/Q. Spec author: please fix the hex.
+- Read-backs after arming: `0x600a9c04` = `0xffe01fff` (bits 13–20 don't stick
+  when writing all ones), `0x600a0800` = `0x00000007`, `0x600a20b4` =
+  `0x00000000` at first capture.

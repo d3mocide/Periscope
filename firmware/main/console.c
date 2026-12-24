@@ -29,11 +29,11 @@ static void show(const char *msg)
 static void dump(const cap_info_t *in, const uint32_t *words)
 {
     printf("@CAP mhz=%lu div=%lu count=%lu half=%d changed0=%lu first0=%lu last0=%lu "
-           "changed1=%lu first1=%lu last1=%lu power=%llu call_us=%lu done_bits=%08lx pos_max=%lu "
+           "changed1=%lu first1=%lu last1=%lu power=%llu call_us=%lu done_bits=%08lx pos_max=%lu clken=%08lx a0800=%08lx "
            "owner=%08lx/%08lx/%08lx ctrl=%08lx/%08lx mode=%08lx/%08lx lane=%08lx/%08lx words=%d\n",
            in->mhz, in->divider, in->count, in->half,
            in->changed[0], in->first[0], in->last[0], in->changed[1], in->first[1], in->last[1],
-           (unsigned long long)in->power, in->call_us, in->done_bits, in->pos_max,
+           (unsigned long long)in->power, in->call_us, in->done_bits, in->pos_max, in->clken, in->a0800,
            in->owner_before, in->owner_during, in->owner_after,
            in->ctrl_before, in->ctrl_after, in->mode_before, in->mode_after,
            in->lane_before, in->lane_after, CAP_HALF_WORDS);

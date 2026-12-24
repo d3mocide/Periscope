@@ -15,7 +15,8 @@ typedef struct {
     uint32_t lane_before, lane_after;
     uint32_t call_us;                   // trigger to done (or timeout)
     uint32_t pos_max;                   // highest live write position seen while polling
-    uint32_t done_bits;                 // ctrl bits 18/22 seen set (open question 1)
+    uint32_t done_bits;                 // ctrl bit 18 (done) when the poll ended
+    uint32_t clken, a0800;              // read back after arming
     // sentinel scan of each 64 KiB half of bank 1
     uint32_t changed[2], first[2], last[2];
     int half;                           // half that holds the capture (-1: none)
@@ -28,9 +29,9 @@ esp_err_t capture_radio_init(void);
 // Tune the LO (spec section 7). mode 0 only for now (see WORKLOG).
 esp_err_t capture_tune(uint32_t mhz);
 uint32_t capture_tuned_mhz(void);
-// One snapshot by driving the dump registers (spec section 3), into the upper
+// One snapshot by the direct sequence (spec section 3.1), into the upper
 // half of bank 1. half_out receives the whole 64 KiB half that holds the
-// capture (CAP_HALF_WORDS words). Lane select is left as found (open question 2).
+// capture (CAP_HALF_WORDS words).
 esp_err_t capture_snapshot(uint32_t divider, uint32_t count, uint32_t *half_out, cap_info_t *info);
 // Read a 32-bit peripheral register (0x60000000-0x600FFFFF only).
 // Bench knob: how long the trigger bit stays high (us, max 1000).

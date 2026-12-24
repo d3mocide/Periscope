@@ -4,6 +4,34 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-23 — P1: first direct captures, Wi-Fi OFDM seen at 2462 MHz
+
+- **`adctrig` arguments confirmed** from the backup of the removed code:
+  `(count − 1, 0, 0, divider × 2, 0, 0, 0, 0, 0)`; the two runs were
+  `(16379, 0, 0, 4, …)` and `(999, 0, 0, 4, …)`. Spec §6.1: no transmit path
+  with these. The earlier "could not rule out an emission" is resolved: it
+  did not transmit. `adctrig` stays banned; we don't need it.
+- **Direct capture per spec §3.1 works**, interrupts on (the critical section
+  is gone, per the spec correction). Done = bit 18. Lane value: the spec's
+  formula (`0x006DA658`), not its printed hex `0x006C1658`; reported in
+  `docs/spec-requests.md`. 16,380 samples at 20 MS/s in 820 µs, contiguous at
+  `0x40830000`, sentinel untouched elsewhere.
+- **Gate signal:** 2462 MHz (Wi-Fi ch 11, host sees an AP at signal 92), best
+  of 40 snapshots: a ~585 µs packet plus shorter bursts; spectrum flat
+  2453.2–2470.8 MHz (17.6 MHz, centred on 2462) with a notch exactly at
+  2462.0 (the OFDM DC null). Gain index (bits 20–27) changes across the
+  packets as the AGC follows them. 50 of 16,380 samples clipped.
+- 2437 MHz (ch 6) best-of-40 was busy for the whole 819 µs with an
+  asymmetric ramp up to a sharp edge at 2440.8 MHz, gain index fixed at 80.
+  Not a clean OFDM shape; not explained yet.
+- Captures are in `captures/` (gitignored), not committed.
+
+**P1 still open:** per-frequency DC calibration (spec §10) not done, so the
+gate's "DC spike reduced after calibration" is unshown. Tuning mode 1 still
+unused.
+
+---
+
 ## 2026-12-23 — P1 capture spike: infrastructure done, capture blocked on the spec
 
 **Done (bench-verified where noted):**
