@@ -314,8 +314,57 @@ below, so its meaning can't be confirmed from them. The bench values
   calibration emissions anyway.
 
 ESPsoup also has a hardware DC-calibration method that runs before long runs,
-with 5 GHz DC at −27 to −47 dB. It needs manual gain. `[ESPsoup docs]` The
-method itself is not in this spec (open question 5).
+with 5 GHz DC at −27 to −47 dB. It needs manual gain. `[ESPsoup docs]` It is
+described in §10.3.
+
+**Bench 2026-12-23:** steps 0–7 run correctly (the wrapper redirects both
+2432 MHz requests, and the receiver is alive after step 7), but the DC spike at
+gain index 81 doesn't drop. The 2.4 GHz tables change by only 1–2 counts.
+`[bench 2026-12-23]`
+
+### 10.3 Hardware DC method: steer the baseband DC DACs directly
+
+`[ESPsoup source]` `[ESPsoup docs]`. ESPsoup ported this from ESP-SDR's
+ESP32-S31 streaming firmware. It does not use the PHY's calibration routines
+at all, and touches no transmit path.
+
+- **What it adjusts:** two DC-offset DACs in the receive baseband, reached
+  through the PBUS. **Block 2 = I, block 3 = Q, both in bank 2.** Codes are
+  9-bit (0–511). The C5 libphy's own `phy_pbus_set_dco` writes these same
+  fields.
+- **Calls:**
+  - `phy_pbus_rd(block, bank)` returns a field's live value.
+  - `phy_pbus_debugmode()` hands the PBUS to software.
+  - `phy_pbus_force_test(block, bank, value)` forces a field.
+  - `phy_pbus_workmode()` hands it back to the PHY tables.
+- **Procedure:**
+  1. **Manual gain first.** In debug mode the PBUS stops following the AGC.
+  2. Measure the mean I and Q from one snapshot (20 MS/s, 16,380 samples).
+     Work in 8-bit units (the 10-bit mean ÷ 4). Cost = I² + Q². Stop if the
+     cost is below 0.25.
+  3. Read the live value of blocks 0–3 × banks 1–2. Enter debug mode, then
+     force all eight fields to the values just read, so nothing changes at the
+     switch. The starting codes are block 2 / bank 2 (I) and block 3 / bank 2
+     (Q).
+  4. Measure the response: step the I code by ±16 (away from the end it's
+     near), measure the mean; put it back; do the same for Q. That gives a 2×2
+     sensitivity matrix. Give up and restore the start codes if its
+     determinant is tiny (< 0.002) or any entry is above 4.
+  5. Do up to 5 Newton steps toward zero mean. Clamp each step to ±32 codes
+     and keep every code within ±96 of its start. If a step doesn't improve
+     the cost, retry it at half size, up to 3 times. Wait about 10 ms after
+     every write before measuring.
+  6. Leave the best measured pair applied. It takes 50–100 ms in total.
+- **Results reported:** 2.2–2.7 GHz: 1.4–3.5 → 0.2–0.6 counts (9–18 dB).
+  5.2–5.8 GHz at gain 40/60: 4–43 → 0.07–0.44 counts (27–47 dB). At gain 70
+  on 5 GHz it barely works, because the ADC is at its limit.
+- **Limits:** the correction lasts only while the PBUS stays in debug mode.
+  Any retune, filter change or gain change puts it back in work mode, and it
+  must be redone. It can't be combined with the hardware AGC.
+- **Relation to our bench result:** your 15–25-code offset (10-bit) is about
+  4–6 counts in these 8-bit units. That's in the range this method corrected
+  at 2.4 GHz. That's an inference; whether it actually closes the gap at
+  index 81 needs the bench.
 
 ## 11. The gap-free PARLIO path (later; needs 8 free pads)
 
@@ -370,6 +419,8 @@ method itself is not in this spec (open question 5).
 2. ~~Lane-select value.~~ **Answered 2026-12-23:** see §3 and §3.1 step 6.
 3. **Manual-gain sequence** beyond the bit-23 force.
 4. **ESPsoup's 5 GHz tuning path** (their "TUNEM"): the call sequence.
-5. **Hardware DC calibration**: the method.
+5. ~~Hardware DC calibration~~ **Answered 2026-12-23:** §10.3.
+7. **Gain coverage of §10:** which receiver gain indices the 7 or 9 measured
+   steps cover, and whether index 81 is among them. Not yet analysed.
 6. **PARLIO path**: the GPIO-matrix signal indices and how to enable the
    diagnostic bus output.

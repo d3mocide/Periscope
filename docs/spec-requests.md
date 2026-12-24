@@ -208,3 +208,16 @@ DC blocker removes it (WORKLOG 2026-12-23). If the spec author wants to
 pursue it: is the residual something ESPsoup's hardware DC method (open
 question 5) addresses, and does gain index 81 fall inside the 7/9 gain steps
 the calibration measures?
+
+**Spec author on the follow-up (2026-12-23):**
+- *Is the residual what ESPsoup's hardware DC method addresses?* Probably.
+  That method is now spec §10.3. It steers the two baseband DC DACs (PBUS
+  blocks 2/3, bank 2) directly with a short measured Newton search, and
+  reported 9–18 dB at 2.4 GHz on offsets of 1.4–3.5 (8-bit) counts. Ours is
+  about 4–6. It needs manual gain and must be redone after every retune or gain
+  change. It doesn't touch any transmit path.
+- *Does gain index 81 fall inside the measured gain steps?* Not analysed yet;
+  it's open question 7 in the spec.
+- Spec author's view: §10 alone isn't worth running automatically. It emits
+  (D-6) and measurably does nothing here.
+
