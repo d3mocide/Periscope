@@ -8,6 +8,8 @@
 #include "display.h"
 #include "dsp.h"
 #include "extras.h"
+#include "obs_gfx.h"
+#include "obs_theme.h"
 #include "settings.h"
 #include "ui.h"
 
@@ -17,22 +19,18 @@
 
 static const char *TAG = "find";
 
-// The scanner's screen grid (ui.c): the readout and bar in the spectrum area,
-// the strength history in the waterfall area.
+// Uses the shared Observatory grid (ui.c): readout + segmented thermal meter
+// inside ui()->spec, calibrated dB axis in ui()->axis, strength history in ui()->wf.
 #define COLS        (ui()->plot_w)
-#define STATUS_Y    (ui()->status_y)
-#define BIG_Y       (ui()->spec.y + 8)
-#define BAR_H       24
-#define BAR_Y       (ui()->spec.y + ui()->spec.h - BAR_H - 8)
-#define AXIS_Y      (ui()->axis_y)
 #define HIST_Y      (ui()->wf.y)
 #define HIST_H      (ui()->wf.h)
 
-#define F_DIV       2           // 20 MS/s
-#define F_FS_KHZ    20000
-#define F_BLOCKS    4
-#define F_USE_KHZ   9000        // flat passband (P3 bench)
-#define F_DB10_FULL 500         // bar and history span: 0..50 dB over the floor
+#define F_DIV         2           // 20 MS/s
+#define F_FS_KHZ      20000
+#define F_BLOCKS      4
+#define F_USE_KHZ     9000        // flat passband (P3 bench)
+#define F_DB10_FULL   500         // bar and history span: 0..50 dB over the floor
+#define F_HDR_US      100000      // 10 Hz header refresh
 
 // Wi-Fi and most digital links are bursty: one 150 us capture usually misses
 // the packet. The readout is the peak over the last F_WIN frames (about
@@ -50,7 +48,7 @@ static struct {
     int16_t floor;
     uint8_t gmin, gmax;
     int frames, fps10;
-    int64_t t_win, t_beep_on, t_beep_off;
+    int64_t t_win, t_hdr, t_beep_on, t_beep_off;
     bool beeping;
     int16_t ring[F_WIN];        // recent raw readings, for the window peak
     int ring_i;
@@ -98,32 +96,103 @@ static void choose_lo(void)
     f.lo = pick;
 }
 
-// Blue -> cyan -> green -> yellow -> red over 0..F_DB10_FULL.
+// Observatory thermal progression: dim green -> Field Green -> Yellow -> Pink -> Paper.
 static uint16_t heat(int v)
 {
-    if (v < 0) v = 0;
+    if (v <= 0) return OBS_DIM_GREEN;
     if (v > F_DB10_FULL) v = F_DB10_FULL;
-    const int q = v * 1024 / F_DB10_FULL;   // 0..1024, four segments of 256
-    int r, g, b;
-    if (q < 256)      { r = 0;           g = q;           b = 255; }
-    else if (q < 512) { r = 0;           g = 255;         b = 255 - (q - 256); }
-    else if (q < 768) { r = q - 512;     g = 255;         b = 0; }
-    else              { r = 255;         g = 255 - (q - 768 > 255 ? 255 : q - 768); b = 0; }
-    return RGB565(r, g, b);
+    // Map 0..50 dB into 70..255 of obs_thermal_color so even weak signals are clearly visible.
+    return obs_thermal_color(70 + v * 185 / F_DB10_FULL);
 }
 
-static void bar_row(int y, uint16_t *row, void *ctx)
+static void draw_header(void)
 {
-    static const uint16_t TICK = DISPLAY_BE(RGB565(48, 48, 48));
-    static const uint16_t PEAK = DISPLAY_BE(RGB565(255, 255, 255));
+    char pri[28], meta[20], sub_l[32], sub_r[32];
+    const uint16_t bw = BW_KHZ[f.bw];
+    snprintf(pri, sizeof pri, "%ld.%01ld MHZ", (long)(f.target / 1000), (long)(f.target % 1000 / 100));
+    snprintf(meta, sizeof meta, "BW %u.%uM", bw / 1000, bw % 1000 / 100);
+    snprintf(sub_l, sizeof sub_l, "PK %+5.1fDB", f.peak / 10.0);
+    snprintf(sub_r, sizeof sub_r, "G%u FL%d %dFPS", f.gmin, f.floor / 10, f.fps10 / 10);
+
+    ui_header_t h = {
+        .sigil = OBS_SIGIL_RETICLE,
+        .primary = pri,
+        .primary_color = OBS_YELLOW,
+        .meta = meta,
+        .badge = "FIND",
+        .badge_tone = OBS_BADGE_PINK,
+        .accent_color = OBS_PINK,
+        .sub_left = sub_l,
+        .sub_left_color = OBS_PINK,
+        .sub_left_dot = true,
+        .sub_right = sub_r,
+        .sub_right_color = OBS_SLATE,
+    };
+    ui_draw_header(&h);
+    f.t_hdr = esp_timer_get_time();
+}
+
+static void draw_readout_cb(obs_canvas_t *c, void *ctx)
+{
+    (void)ctx;
+    const ui_rect_t *r = &ui()->spec;
+    const int x0 = r->x, y0 = r->y, w = r->w, h = r->h;
+
+    obs_fill(c, x0, y0, w, h, OBS_VOID_INK);
+    obs_aperture(c, x0 + 4, y0 + 3, w - 8, h - 6, OBS_DIM_GREEN, OBS_PINK);
+
+    // Big Chakra Petch Hero SNR readout (top half)
+    char num[16];
+    snprintf(num, sizeof num, "%+5.1f", f.disp / 10.0);
+    const uint16_t hc = heat(f.disp);
+    const int ny = y0 + (h >= 84 ? 14 : 11);
+    const int nw = obs_text(c, x0 + 14, ny, num, OBS_FONT_HERO, hc, 128, OBS_ALIGN_LEFT);
+    obs_text(c, x0 + 14 + nw + 4, ny + 8, "dB", OBS_FONT_MONO, OBS_SLATE, 28, OBS_ALIGN_LEFT);
+
+    // Right-aligned LO + peak status readout inside the aperture
+    char pk_s[20], lo_s[20];
+    snprintf(pk_s, sizeof pk_s, "MAX %+4.1f", f.peak / 10.0);
+    snprintf(lo_s, sizeof lo_s, "LO %ldM", (long)(f.lo / 1000));
+    obs_micro(c, x0 + w - 12, ny + 2, pk_s, OBS_PINK, OBS_ALIGN_RIGHT);
+    obs_micro(c, x0 + w - 12, ny + 13, lo_s, OBS_SLATE, OBS_ALIGN_RIGHT);
+
+    // Calibrated 24-segment Observatory thermal meter (horizontally centered inside aperture)
+    const int mw_avail = w - 24;
+    const int mh = h >= 84 ? 20 : 17;
+    const int my = y0 + h - mh - 11;
+    const int segs = 24;
+    const int gap = 2;
+    const int step = (mw_avail + gap) / segs;
+    const int sw = step - gap;
+    const int total_w = segs * step - gap;
+    const int mx = x0 + (w - total_w) / 2;
+    const int active = f.disp <= 0 ? 0 : (f.disp * segs + F_DB10_FULL / 2) / F_DB10_FULL;
+    for (int i = 0; i < segs; i++) {
+        const uint16_t col = (i < active) ? heat((i + 1) * F_DB10_FULL / segs) : OBS_TRACK_DARK;
+        obs_fill(c, mx + i * step, my, sw, mh, col);
+    }
+
+    // Crisp peak-hold cursor needle
+    if (f.peak > 0) {
+        int px = mx + f.peak * total_w / F_DB10_FULL;
+        if (px < mx) px = mx;
+        if (px > mx + total_w - 2) px = mx + total_w - 2;
+        obs_fill(c, px, my - 3, 2, mh + 6, OBS_PAPER);
+        obs_fill(c, px - 1, my - 4, 4, 2, OBS_PINK);
+    }
+}
+
+static void history_row(uint16_t *row)
+{
     const int w = COLS;
-    const int len = f.disp <= 0 ? 0 : f.disp * w / F_DB10_FULL;
-    const int pk = f.peak * w / F_DB10_FULL;
+    const int len = f.disp <= 0 ? 0 : (f.disp > F_DB10_FULL ? w : f.disp * w / F_DB10_FULL);
+    const int pk = f.peak <= 0 ? -1 : (f.peak >= F_DB10_FULL ? w - 1 : f.peak * w / F_DB10_FULL);
+    const int tick = w / 5;
     for (int c = 0; c < w; c++) {
-        uint16_t px = 0;
+        uint16_t px = OBS_BE_VOID_INK;
         if (c < len) px = DISPLAY_BE(heat(c * F_DB10_FULL / w));
-        else if (c % (w / 5) == 0) px = TICK;   // every 10 dB
-        if (c == pk || c == pk - 1) px = PEAK;
+        else if (c > 0 && c % tick == 0) px = OBS_BE_TRACK_DARK;
+        if (pk >= 0 && (c == pk || c == pk - 1)) px = OBS_BE_PINK;
         row[c] = px;
     }
 }
@@ -131,8 +200,17 @@ static void bar_row(int y, uint16_t *row, void *ctx)
 // < > move the target by half the bandwidth, - + widen / narrow the band.
 static void draw_buttons(void)
 {
-    const char *lab[UI_NBTN] = { "<", "-", "+", ">", "TONE", "PKCLR", "BACK", "MENU" };
-    ui_draw_buttons(lab, f.tone ? 1u << UI_OPT1 : 0);
+    const ui_btn_t btns[UI_NBTN] = {
+        [UI_LEFT]  = { NULL, "<" },
+        [UI_MINUS] = { NULL, "-" },
+        [UI_PLUS]  = { NULL, "+" },
+        [UI_RIGHT] = { NULL, ">" },
+        [UI_OPT1]  = { "TONE", f.tone ? "ON" : "OFF" },
+        [UI_OPT2]  = { "PEAK", "CLR" },
+        [UI_OPT3]  = { NULL, "BACK" },
+        [UI_MENU]  = { NULL, "MENU" },
+    };
+    ui_draw_buttons(btns, f.tone ? 1u << UI_OPT1 : 0);
 }
 
 static void retarget(int32_t khz)
@@ -141,6 +219,7 @@ static void retarget(int32_t khz)
     if (khz > 5900000) khz = 5900000;
     f.target = khz;
     f.peak = 0;
+    f.t_hdr = 0;
     choose_lo();
     ESP_LOGI(TAG, "target %ld kHz, LO %ld MHz (offset %+ld kHz), bw %u kHz", (long)f.target,
              (long)(f.lo / 1000), (long)(f.target - f.lo), BW_KHZ[f.bw]);
@@ -152,6 +231,7 @@ void find_enter(int32_t target_khz)
     f.disp = 0;
     f.frames = 0;
     f.hits = 0;
+    f.t_hdr = 0;
     for (int i = 0; i < F_WIN; i++) f.ring[i] = 0;
     f.t_win = esp_timer_get_time();
     f.tone = settings_get(SET_FIND_BEEP, 0) != 0;
@@ -162,15 +242,12 @@ void find_enter(int32_t target_khz)
 
 void find_redraw(void)
 {
-    display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
+    display_fill(0, 0, DISPLAY_W, DISPLAY_H, OBS_VOID_INK);
     display_scroll_area(HIST_Y, HIST_H, COLS);
-    // a label every 10 dB, under the bar's ticks
-    for (int k = 0; k < 5; k++) {
-        char lab[4];
-        snprintf(lab, sizeof lab, "%d", k * 10);
-        display_text(k * COLS / 5, AXIS_Y, lab, COLOR_GREY, COLOR_BLACK, 1);
-    }
-    display_text(COLS - 12, AXIS_Y, "DB", COLOR_GREY, COLOR_BLACK, 1);
+    draw_header();
+    const ui_rect_t *r = &ui()->spec;
+    obs_render(r->x, r->y, r->w, r->h, draw_readout_cb, NULL);
+    ui_draw_axis("0 DB", "25 DB", "50 DB", false);
     draw_buttons();
 }
 
@@ -203,7 +280,7 @@ find_tap_t find_tap(int x, int y)
         f.tone = !f.tone;
         if (!f.tone) { speaker_tone(0); f.beeping = false; }
         break;
-    case UI_OPT2: f.peak = 0; break;
+    case UI_OPT2: f.peak = 0; f.t_hdr = 0; break;
     case UI_OPT3: find_exit(); return FIND_BACK;
     case UI_MENU: find_exit(); return FIND_MENU;
     default: return FIND_STAY;
@@ -271,26 +348,18 @@ void find_frame(void)
     if (f.disp > f.peak) f.peak = f.disp;
 
     // ---- draw ----
-    char line[80];
-    char t[24];
-    snprintf(t, sizeof t, "%ld.%01ld", (long)(f.target / 1000), (long)(f.target % 1000 / 100));
-    const uint16_t bw = BW_KHZ[f.bw];
-    snprintf(line, sizeof line, "FIND %s MHZ BW %u.%u LO %ld %d.%d FPS ", t, bw / 1000, bw % 1000 / 100,
-             (long)(f.lo / 1000), f.fps10 / 10, f.fps10 % 10);
-    display_text(0, STATUS_Y, line, COLOR_YELLOW, COLOR_BLACK, 1);
-    snprintf(line, sizeof line, "PEAK %+5.1f DB  GAIN %2u-%-2u  FL %d.%d   ", f.peak / 10.0, f.gmin, f.gmax,
-             f.floor / 10, abs(f.floor) % 10);
-    display_text(0, STATUS_Y + 8, line, COLOR_CYAN, COLOR_BLACK, 1);
-    snprintf(line, sizeof line, "%+5.1f DB", f.disp / 10.0);
-    display_text((COLS - 8 * 24) / 2, BIG_Y, line, heat(f.disp), COLOR_BLACK, 4);
-    display_render(0, BAR_Y, COLS, BAR_H, bar_row, NULL);
+    const int64_t now = esp_timer_get_time();
+    if (!f.t_hdr || now - f.t_hdr >= F_HDR_US) {
+        draw_header();
+    }
+    const ui_rect_t *r = &ui()->spec;
+    obs_render(r->x, r->y, r->w, r->h, draw_readout_cb, NULL);
     static uint16_t *hist;
     if (!hist) hist = heap_caps_malloc(DISPLAY_MAX_W * sizeof hist[0], MALLOC_CAP_INTERNAL);
     if (hist) {
-        bar_row(0, hist, NULL);
+        history_row(hist);
         display_scroll_push(hist);
     }
-    const int64_t now = esp_timer_get_time();
     audio_led(now);
 
     f.frames++;

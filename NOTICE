@@ -27,3 +27,22 @@ License: GPL-3.0
 A C5-focused fork of ESP-SDR. Its documentation (docs/espsoup-c5.md) reports
 register behaviour and measurements on the ESP32-C5 that the spec cites. Used
 as a source of facts only.
+
+================================================================================
+Third-party font bitmap tables
+================================================================================
+
+--------------------------------------------------------------------------------
+Chakra Petch & IBM Plex Mono (rasterized bitmap tables)
+--------------------------------------------------------------------------------
+License: SIL Open Font License 1.1 (OFL-1.1)
+
+Pre-rasterized 1-bit ASCII bitmap glyph tables in firmware/main/obs_fonts.c
+(shared from sibling MIT project Oscilla) are generated from:
+  * Chakra Petch Bold (Copyright 2018 The Chakra Petch Project Authors,
+    Cadson Demak)
+  * IBM Plex Mono Medium (Copyright 2017 IBM Corp.)
+
+Both fonts are licensed under the SIL Open Font License 1.1. No font source
+files are modified; the generated bitmap tables are used solely to render
+Periscope's display typography.

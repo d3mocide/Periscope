@@ -3,6 +3,8 @@
 #include <stdlib.h>
 
 #include "display.h"
+#include "obs_gfx.h"
+#include "obs_theme.h"
 #include "touch.h"
 
 #include "esp_log.h"
@@ -85,6 +87,24 @@ void orient_toggle_flip(void)
     ESP_LOGI(TAG, "flipped %d", s_flip);
 }
 
+typedef struct { int bx, by, bw, bh; } orient_box_t;
+
+static void draw_orient_cb(obs_canvas_t *c, void *vctx)
+{
+    const orient_box_t *b = (const orient_box_t *)vctx;
+    obs_fill(c, 0, 0, DISPLAY_W, DISPLAY_H, OBS_VOID_INK);
+    obs_aperture(c, 6, 6, DISPLAY_W - 12, DISPLAY_H - 12, OBS_DIM_GREEN, OBS_GREEN);
+
+    obs_card(c, b->bx, b->by, b->bw, b->bh, OBS_SEL_GLOW, OBS_YELLOW, OBS_YELLOW);
+    const int cx = b->bx + b->bw / 2, cy = b->by + b->bh / 2;
+    obs_target_lock(c, cx, cy, 14, 5, OBS_PINK);
+    obs_diamond_fill(c, cx, cy, 4, OBS_YELLOW);
+
+    obs_text(c, DISPLAY_W / 2, 154, "ORIENTATION", OBS_FONT_TITLE, OBS_PAPER, DISPLAY_W - 32, OBS_ALIGN_CENTER);
+    obs_micro(c, DISPLAY_W / 2, 180, "TAP THE YELLOW TARGET", OBS_YELLOW, OBS_ALIGN_CENTER);
+    obs_micro(c, DISPLAY_W / 2, 196, "ONE-TIME DISPLAY SETUP", OBS_SLATE, OBS_ALIGN_CENTER);
+}
+
 bool orient_check(const touch_cal_t *cal, int timeout_ms)
 {
     if (s_up != 0xff) return true;
@@ -94,13 +114,9 @@ bool orient_check(const touch_cal_t *cal, int timeout_ms)
     // upright; a tap near the opposite corner means variant 1 is.
     display_set_mode(false, 0);
     touch_cal_set_orientation(false, false);
-    const int bx = 40, by = 56, bw = 50, bh = 50;
-    const int cx = bx + bw / 2, cy = by + bh / 2;
-    display_fill(bx, by, bw, bh, COLOR_YELLOW);
-    display_text(8, 150, "TAP THE YELLOW", COLOR_WHITE, COLOR_BLACK, 2);
-    display_text(8, 170, "BOX (ONE TIME,", COLOR_WHITE, COLOR_BLACK, 2);
-    display_text(8, 190, "SETS SCREEN", COLOR_WHITE, COLOR_BLACK, 2);
-    display_text(8, 210, "ORIENTATION)", COLOR_WHITE, COLOR_BLACK, 2);
+    const orient_box_t box = { 40, 56, 50, 50 };
+    const int cx = box.bx + box.bw / 2, cy = box.by + box.bh / 2;
+    obs_render(0, 0, DISPLAY_W, DISPLAY_H, draw_orient_cb, (void *)&box);
     ESP_LOGI(TAG, "orientation check: waiting %d ms for a tap", timeout_ms);
     const TickType_t end = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
     bool was = true;   // wait for a release first

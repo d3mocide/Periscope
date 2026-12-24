@@ -125,7 +125,7 @@ esp_err_t display_init(void)
     bus_unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "panel init");
 
-    display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
+    display_fill(0, 0, DISPLAY_W, DISPLAY_H, RGB565(0x0B, 0x09, 0x0D));
     display_backlight(true);
     ESP_LOGI(TAG, "ST7789 up: %dx%d, pclk %d Hz", DISPLAY_W, DISPLAY_H, LCD_PCLK_HZ);
     return ESP_OK;
@@ -160,7 +160,7 @@ void display_set_mode(bool landscape, int v)
     esp_lcd_panel_swap_xy(s_panel, s_land);
     esp_lcd_panel_mirror(s_panel, s_land ? s_variant == 0 : s_variant != 0, s_variant != 0);
     bus_unlock();
-    display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
+    display_fill(0, 0, DISPLAY_W, DISPLAY_H, RGB565(0x0B, 0x09, 0x0D));
 }
 
 int display_variant(void)
@@ -186,7 +186,9 @@ void display_scroll_area(int top, int height, int width)
         if (height <= 0 || width <= 0 || width > DISPLAY_MAX_W || top < 0 || top + height > s_h) return;
         if (!s_sw) s_sw = heap_caps_malloc(PANEL_W * DISPLAY_MAX_W * 2, MALLOC_CAP_SPIRAM);
         if (!s_sw) return;
-        memset(s_sw, 0, (size_t)height * width * 2);
+        const uint16_t bg_be = DISPLAY_BE(RGB565(0x0B, 0x09, 0x0D));
+        const int n = height * width;
+        for (int i = 0; i < n; i++) s_sw[i] = bg_be;
         s_sw_top = top;
         s_sw_h = height;
         s_sw_w = width;
@@ -300,6 +302,20 @@ void display_render(int x, int y, int w, int h, display_row_fn fn, void *ctx)
     for (int row = 0; row < h; row += rows_per) {
         const int n = (h - row < rows_per) ? h - row : rows_per;
         for (int r = 0; r < n; r++) fn(row + r, s_strip + r * w, ctx);
+        blit(x, y + row, w, n, s_strip);
+    }
+    bus_unlock();
+}
+
+void display_draw_strips(int x, int y, int w, int h, display_strip_fn fn, void *ctx)
+{
+    if (w <= 0 || h <= 0 || w > DISPLAY_W) return;
+    const int rows_per = STRIP_PIXELS / w;
+    if (rows_per <= 0) return;
+    bus_lock();
+    for (int row = 0; row < h; row += rows_per) {
+        const int n = (h - row < rows_per) ? h - row : rows_per;
+        fn(s_strip, y + row, w, n, ctx);
         blit(x, y + row, w, n, s_strip);
     }
     bus_unlock();

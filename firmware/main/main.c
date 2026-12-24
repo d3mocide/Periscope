@@ -232,7 +232,7 @@ void app_main(void)
     }
 
     char msg[96];
-    snprintf(msg, sizeof msg, "READY  RAM %u.%u KB FREE  %lld.%lld S",
+    snprintf(msg, sizeof msg, "READY / RAM %u.%u KB / %lld.%lldS",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) % 1024 * 10 / 1024),
              (esp_timer_get_time() - t_start) / 1000000, (esp_timer_get_time() - t_start) / 100000 % 10);

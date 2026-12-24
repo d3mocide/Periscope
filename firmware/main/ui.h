@@ -1,14 +1,15 @@
-// Screen layout shared by the live, panorama and Find screens, for portrait
-// (240 x 320, buttons along the bottom) and landscape (320 x 240, buttons in a
-// column on the right, by the USB ports).
+// Shared Observatory screen layout and chrome for Live, Panorama, and Find,
+// in both Portrait (240 x 320, tactile control deck along the bottom) and
+// Landscape (320 x 240, control column on the right).
 //
-// Every screen has the same eight buttons: a navigation group (< - + >: move
-// and zoom, each screen decides what that means), three option buttons, and
-// MENU. Modes are switched from the menu.
+// Every screen shares eight buttons: navigation (< - + >), three mode options,
+// and MENU. Visual chrome renders flicker-free via strip canvas.
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
+
+#include "obs_gfx.h"
 
 typedef struct {
     int16_t x, y, w, h;
@@ -18,12 +19,33 @@ enum { UI_LEFT, UI_MINUS, UI_PLUS, UI_RIGHT, UI_OPT1, UI_OPT2, UI_OPT3, UI_MENU,
 
 typedef struct {
     int plot_w;                 // trace columns (x 0 .. plot_w - 1)
-    int status_y;               // two 8 px text lines
-    ui_rect_t spec;             // spectrum (or Find's readout)
-    int axis_y;                 // 8 px axis label line
+    ui_rect_t header;           // Observatory telemetry header dock
+    ui_rect_t spec;             // spectrum (or Find's readout) aperture
+    ui_rect_t axis;             // calibrated axis strip with tick marks
     ui_rect_t wf;               // waterfall (or Find's history), scrolling
-    ui_rect_t btn[UI_NBTN];
+    ui_rect_t deck;             // full button deck bounding rect
+    ui_rect_t btn[UI_NBTN];     // touch hit rects (seamless, no dead gaps)
 } ui_layout_t;
+
+typedef struct {
+    obs_sigil_t sigil;
+    const char *primary;        // Chakra Petch Head (e.g. "2437 MHZ" or "2400-2500")
+    uint16_t primary_color;
+    const char *meta;           // short Micro tag next to primary (e.g. "20M A8")
+    const char *badge;          // right pill label ("LIVE", "PAN", "FIND", "PAUSE")
+    obs_badge_tone_t badge_tone;
+    uint16_t accent_color;      // top/bottom datum bar accent
+    const char *sub_left;       // bottom-left telemetry (e.g. "PK 2462.1 +28DB")
+    uint16_t sub_left_color;
+    bool sub_left_dot;          // draw small Signal Pink focus dot before sub_left
+    const char *sub_right;      // bottom-right telemetry (e.g. "46.2 FPS")
+    uint16_t sub_right_color;
+} ui_header_t;
+
+typedef struct {
+    const char *tag;            // optional micro caption on top (e.g. "STEP", "BAND", "AVG")
+    const char *val;            // main label (e.g. "5M", "2.4W", "HOLD", "<", "MENU")
+} ui_btn_t;
 
 // The layout for the current display orientation.
 const ui_layout_t *ui(void);
@@ -31,6 +53,10 @@ const ui_layout_t *ui(void);
 int ui_button_at(int x, int y);
 // True if (x, y) is on the spectrum or waterfall.
 bool ui_in_plot(int x, int y);
-// Draws the eight buttons. Empty labels draw as blank slots; bits set in
-// `lit` (1 << UI_x) draw that label in yellow.
-void ui_draw_buttons(const char *const lab[UI_NBTN], unsigned lit);
+// Draws the Observatory telemetry header dock in one flicker-free strip pass.
+void ui_draw_header(const ui_header_t *hdr);
+// Draws the calibrated axis strip (ticks + left/center/right labels).
+void ui_draw_axis(const char *left, const char *center, const char *right, bool highlight_center);
+// Draws the eight tactile Observatory buttons. Bits in `lit` (1 << UI_x) light
+// up that button with Selection Glow + Calibration Yellow accent & LED dot.
+void ui_draw_buttons(const ui_btn_t btns[UI_NBTN], unsigned lit);

@@ -5,6 +5,8 @@
 #include <stdlib.h>
 
 #include "display.h"
+#include "obs_gfx.h"
+#include "obs_theme.h"
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -94,11 +96,36 @@ void touch_cal_map(const touch_cal_t *cal, const touch_sample_t *t, int *sx, int
     *sy = y < 0 ? 0 : (y >= DISPLAY_H ? DISPLAY_H - 1 : y);
 }
 
-static void draw_cross(int x, int y, uint16_t color)
+typedef struct {
+    int tx, ty, idx;
+    bool err;
+} cal_draw_t;
+
+static void draw_cal_cb(obs_canvas_t *c, void *vctx)
 {
-    display_fill(x - 10, y, 21, 1, color);
-    display_fill(x, y - 10, 1, 21, color);
-    display_fill(x - 1, y - 1, 3, 3, color);
+    const cal_draw_t *d = (const cal_draw_t *)vctx;
+    obs_fill(c, 0, 0, DISPLAY_W, DISPLAY_H, OBS_VOID_INK);
+    obs_aperture(c, 6, 6, DISPLAY_W - 12, DISPLAY_H - 12, OBS_DIM_GREEN, OBS_GREEN);
+
+    const int cx = DISPLAY_W / 2, cy = DISPLAY_H / 2;
+    if (d->err) {
+        obs_card(c, cx - 96, cy - 26, 192, 52, OBS_RED_DARK, OBS_RED, OBS_RED);
+        obs_text(c, cx, cy - 12, "FIT REJECTED", OBS_FONT_TITLE, OBS_RED, 180, OBS_ALIGN_CENTER);
+        obs_micro(c, cx, cy + 10, "TAP FIRMLY ON EACH RETICLE", OBS_PAPER, OBS_ALIGN_CENTER);
+        return;
+    }
+
+    obs_text(c, cx, cy - 20, "TOUCH CALIBRATION", OBS_FONT_HEAD, OBS_PAPER, DISPLAY_W - 32, OBS_ALIGN_CENTER);
+    char buf[32];
+    snprintf(buf, sizeof buf, "TAP RETICLE %d / 4", (d->idx + 1) & 7);
+    obs_micro(c, cx, cy, buf, OBS_YELLOW, OBS_ALIGN_CENTER);
+    obs_seg_bar(c, cx - 44, cy + 14, 88, 6, 4, (d->idx + 1) * 25, OBS_PINK);
+
+    // Target-lock reticle at (tx, ty)
+    obs_hline(c, d->tx - 12, d->tx + 12, d->ty, OBS_DIM_GREEN);
+    obs_vline(c, d->tx, d->ty - 12, d->ty + 12, OBS_DIM_GREEN);
+    obs_target_lock(c, d->tx, d->ty, 10, 4, OBS_PINK);
+    obs_diamond_fill(c, d->tx, d->ty, 3, OBS_YELLOW);
 }
 
 static int cmp_u16(const void *a, const void *b)
@@ -180,12 +207,8 @@ esp_err_t touch_cal_run(touch_cal_t *cal)
 
     for (;;) {
         for (int i = 0; i < 4; i++) {
-            display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
-            display_text((DISPLAY_W - 13 * 12) / 2, DISPLAY_H / 2 - 16, "TAP THE CROSS", COLOR_YELLOW, COLOR_BLACK, 2);
-            char buf[8];
-            snprintf(buf, sizeof buf, "%d/4", i + 1);
-            display_text((DISPLAY_W - 3 * 12) / 2, DISPLAY_H / 2 + 8, buf, COLOR_GREY, COLOR_BLACK, 2);
-            draw_cross((int)tx[i], (int)ty[i], COLOR_WHITE);
+            cal_draw_t d = { (int)tx[i], (int)ty[i], i, false };
+            obs_render(0, 0, DISPLAY_W, DISPLAY_H, draw_cal_cb, &d);
             uint16_t x, y;
             wait_tap(&x, &y);
             rx[i] = x;
@@ -216,11 +239,11 @@ esp_err_t touch_cal_run(touch_cal_t *cal)
                 // portrait x = 239 - landscape y, portrait y = landscape x
                 *cal = (touch_cal_t){ -cal->d, -cal->e, (PANEL_W - 1) - cal->f, cal->a, cal->b, cal->c };
             }
-            display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
+            display_fill(0, 0, DISPLAY_W, DISPLAY_H, OBS_VOID_INK);
             return ESP_OK;
         }
-        display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
-        display_text((DISPLAY_W - 14 * 12) / 2, DISPLAY_H / 2 - 8, "NOT CONSISTENT", COLOR_RED, COLOR_BLACK, 2);
+        cal_draw_t d = { 0, 0, 0, true };
+        obs_render(0, 0, DISPLAY_W, DISPLAY_H, draw_cal_cb, &d);
         vTaskDelay(pdMS_TO_TICKS(1500));
     }
 }

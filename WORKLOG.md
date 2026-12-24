@@ -4,6 +4,71 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-25 — Observatory UI redesign (both portrait and landscape)
+
+**Why:** Will wanted the basic 5×7 blocky-box UI upgraded with the Observatory
+visual language developed for sibling project Oscilla (solid 16-bit phosphor
+palette, flash bitmap typography, chamfered apertures/cards, pill badges,
+segmented meters, and mode sigils) across every screen in both orientations.
+
+**What:**
+- **Palette & fonts:** new `obs_theme.h` (Void Ink `#0B090D`, Panel Dark
+  `#151018`, Track Dark `#263528`, Selection Glow `#241F0D`, Paper Phosphor
+  `#F4ECD9`, Field Green `#A8DF65`, Calibration Yellow `#F5D658`, Signal Pink
+  `#F05D9D`, Fault Red `#EF514C`, Muted Slate `#9DAF96`, Line Border `#4B3C49`)
+  and `obs_fonts.c/h` (1-bit flash bitmap tables in `.rodata` for Chakra Petch
+  Bold 12/16/20 px and IBM Plex Mono 11 px, shared from Oscilla under SIL OFL
+  1.1 with attribution added to `NOTICE`). No integer-scaled 5×7 font remains;
+  5×7 is used strictly at 1× micro.
+- **Flicker-free strip canvas (`obs_gfx.c/h`, `display.c/h`):**
+  `display_draw_strips()` exposes `display.c`'s existing DMA strip buffer
+  (`s_strip`, 0 extra SRAM) to a strip-clipped 2D canvas (`obs_render`). All
+  headers, axes, tactile buttons, cards, apertures, segmented bars, mode sigils,
+  and the Periscope prism/hex emblem composite in RAM before SPI DMA.
+- **Shared chrome (`ui.c/h`):** Observatory telemetry header dock (sigil,
+  Chakra Petch tuned frequency, meta tag, chamfered status pill, Signal Pink
+  peak readout, FPS/SW rate), calibrated axis strip with tick marks, and
+  chamfered two-line key/value tactile control buttons (`STEP`/`BAND`, `AVG`,
+  `HOLD`, `MENU`, and `< - + >`).
+- **Live Scope & Panorama (`scanner.c`):** Observatory Phosphor thermal
+  waterfall palette (`obs_thermal_color`: Void Ink → deep emerald → Field Green
+  → Calibration Yellow → Signal Pink → Paper Phosphor), dotted 10 dB / quarter
+  graticules, 2 px luminous trace crest (Field Green live, Calibration Yellow
+  pan), Signal Pink peak-hold trace and active peak diamond marker, subtle
+  corner L-brackets, and 10 Hz header refresh (immediate on tune/mode/pause).
+- **Signal Find (`find.c`):** octagonal pink-accented readout aperture, Chakra
+  Petch Hero dB figure, horizontally centered 24-segment thermal meter with
+  vertical peak-hold needle, calibrated dB axis, and thermal scrolling history.
+- **Boot, Menu, Settings, About, Calibration, Orientation (`boot.c`, `menu.c`,
+  `touch_cal.c`, `orient.c`):** full Observatory treatment in both portrait
+  (240×320) and landscape (320×240, 2-column control deck on Home and 2×3 grid
+  on Settings), with shared rect helpers for drawing and touch hit-testing,
+  segmented boot/RAM/PSRAM bars, and target-lock calibration reticles.
+
+**Verification:**
+- **Host pixel proof:** compiled the real C UI modules into a native preview
+  harness and visually inspected all 14 screens (portrait + landscape) for text
+  fit, tick clearance, and alignment.
+- **Build:** clean ESP-IDF v5.5.6 build (`periscope.bin` 0xd1210, 18% free);
+  `check_no_tx.py` OK (0 of 19 banned symbols); `bank1_guard.ld` OK
+  (`_iram_end` 0x40814980, `_data_end` 0x40818cd4, `_bss_end` 0x4081e410,
+  7.0 KB headroom under `0x40820000`).
+- **Hardware bench** (flashed to NM-CYD-C5, exercised all modes + Portrait ↔
+  Landscape toggle via console `scan`/`pan`/`find`/`tap`):
+
+| Mode | Portrait | Landscape |
+|---|---:|---:|
+| Live 20 MS/s avg 8 | 49.9 fps (14.0 ms draw) | 40.6 fps (18.1 ms draw) |
+| Pan 2.4G avg 4 | 23.1 sweeps/s (14.8 ms draw) | — |
+| Pan 5G whole band | 5.8 sweeps/s (17.1 ms draw) | — |
+| Find 2437 MHz | 65.2 fps | 50.3 fps |
+
+- Internal heap after full cycle: **65,535 B free** (min 33,432 B, largest
+  31,744 B); `main` stack high-water mark 1,688 B free.
+- Needs Will's eyes on the physical ST7789 panel.
+
+---
+
 ## 2026-12-25 — Web flasher and CI build
 
 **Why:** Will wants a browser flasher on GitHub for when the repo goes up.

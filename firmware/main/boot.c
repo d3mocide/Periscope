@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "display.h"
+#include "obs_gfx.h"
+#include "obs_theme.h"
 
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
@@ -12,90 +14,155 @@
 
 static const char *TAG = "boot";
 
-// Portrait: 17 px rows with the big font. Landscape (240 high): 13 px rows,
-// small font, so twelve checks still fit above the bar.
 #define LAND     display_landscape()
-#define ROW_Y0   (LAND ? 56 : 58)
+#define HDR_H    (LAND ? 34 : 42)
+#define AP_X     6
+#define AP_Y     (LAND ? 38 : 46)
+#define AP_W     (DISPLAY_W - 12)
+#define AP_H     (LAND ? 166 : 224)
+#define ROW_Y0   (LAND ? 45 : 56)
 #define ROW_H    (LAND ? 13 : 17)
+#define DOCK_Y   (DISPLAY_H - (LAND ? 32 : 44))
 #define MAX_ROWS 13
-#define BAR_Y    (DISPLAY_H - 32)
-#define MSG_Y    (DISPLAY_H - 18)
 
 static struct {
     char name[10];
-    char detail[16];
+    char detail[18];
     int8_t result;   // -1 running
 } s_rows[MAX_ROWS];
 static int s_n, s_total;
 static size_t s_free0;
 static int64_t s_t0;
-static char s_msg[41];
+static char s_msg[48];
 static uint16_t s_msg_color;
 
-static void draw_title(void)
+static uint16_t map_msg_color(uint16_t c)
 {
-    display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
-    display_text((DISPLAY_W - 9 * 18) / 2, 8, "PERISCOPE", COLOR_CYAN, COLOR_BLACK, 3);
-    char line[48];
-    snprintf(line, sizeof line, "%.30s  SELF-TEST", esp_app_get_description()->version);
-    display_text((DISPLAY_W - (int)strlen(line) * 6) / 2, 36, line, COLOR_GREY, COLOR_BLACK, 1);
-    display_fill(8, 50, DISPLAY_W - 16, 1, COLOR_GREY);
-    display_fill(8, BAR_Y - 5, DISPLAY_W - 16, 1, COLOR_GREY);
+    if (c == COLOR_GREEN) return OBS_GREEN;
+    if (c == COLOR_YELLOW) return OBS_YELLOW;
+    if (c == COLOR_RED) return OBS_RED;
+    if (c == COLOR_GREY) return OBS_SLATE;
+    if (c == COLOR_CYAN) return OBS_PAPER;
+    return c;
+}
+
+static void draw_row_into(obs_canvas_t *c, int i)
+{
+    if (i < 0 || i >= MAX_ROWS || !s_rows[i].name[0]) return;
+    static const char *const RES[] = { "OK", "FAIL", "NONE", "SKIP" };
+    static const uint16_t COL[] = { OBS_GREEN, OBS_RED, OBS_SLATE, OBS_BORDER };
+    const int y = ROW_Y0 + i * ROW_H;
+    const int r = s_rows[i].result;
+    const uint16_t rc = r < 0 ? OBS_YELLOW : COL[r];
+    const char *rt = r < 0 ? "..." : RES[r];
+    const bool solid = (r == BOOT_OK || r == BOOT_FAIL || r < 0);
+
+    // Clear inner row strip on Void Ink
+    obs_fill(c, AP_X + 4, y, AP_W - 8, ROW_H, OBS_VOID_INK);
+
+    // Status indicator dot
+    const int dy = y + (ROW_H - 3) / 2;
+    if (solid) obs_fill(c, AP_X + 8, dy, 3, 3, rc);
+    else obs_rect(c, AP_X + 8, dy, 3, 3, rc);
+
+    if (LAND) {
+        const int ty = y + 3;
+        obs_micro(c, AP_X + 16, ty, s_rows[i].name, OBS_PAPER, OBS_ALIGN_LEFT);
+        if (s_rows[i].detail[0]) {
+            obs_micro(c, AP_X + 94, ty, s_rows[i].detail, OBS_SLATE, OBS_ALIGN_LEFT);
+        }
+        obs_micro(c, AP_X + AP_W - 10, ty, rt, rc, OBS_ALIGN_RIGHT);
+    } else {
+        obs_text(c, AP_X + 15, y + 4, s_rows[i].name, OBS_FONT_MONO, OBS_PAPER, 74, OBS_ALIGN_LEFT);
+        if (s_rows[i].detail[0]) {
+            obs_micro(c, AP_X + 92, y + 5, s_rows[i].detail, OBS_SLATE, OBS_ALIGN_LEFT);
+        }
+        obs_micro(c, AP_X + AP_W - 10, y + 5, rt, rc, OBS_ALIGN_RIGHT);
+    }
+}
+
+static void draw_dock_into(obs_canvas_t *c)
+{
+    const int dh = DISPLAY_H - DOCK_Y;
+    obs_fill(c, 0, DOCK_Y, DISPLAY_W, dh, OBS_PANEL_DARK);
+    obs_hline(c, 0, DISPLAY_W - 1, DOCK_Y, OBS_DIM_GREEN);
+    obs_fill(c, 8, DOCK_Y - 1, 36, 2, OBS_GREEN);
+
+    const int pct = s_total ? (s_n * 100 / s_total) : 0;
+    const int segs = LAND ? 32 : 24;
+    const int bar_y = DOCK_Y + (LAND ? 6 : 8);
+    const int bar_h = LAND ? 6 : 8;
+    obs_seg_bar(c, 10, bar_y, DISPLAY_W - 20, bar_h, segs, pct, OBS_GREEN);
+
+    const int msg_y = DOCK_Y + (LAND ? 18 : 24);
+    obs_micro(c, DISPLAY_W / 2, msg_y, s_msg, map_msg_color(s_msg_color), OBS_ALIGN_CENTER);
+}
+
+static void draw_full_cb(obs_canvas_t *c, void *ctx)
+{
+    (void)ctx;
+    obs_fill(c, 0, 0, DISPLAY_W, DISPLAY_H, OBS_VOID_INK);
+
+    // Header band
+    obs_fill(c, 0, 0, DISPLAY_W, HDR_H, OBS_PANEL_DARK);
+    obs_hline(c, 0, DISPLAY_W - 1, HDR_H - 1, OBS_DIM_GREEN);
+    obs_fill(c, 8, HDR_H - 2, 40, 2, OBS_GREEN);
+
+    const int mr = LAND ? 11 : 13;
+    obs_periscope_mark(c, 22, HDR_H / 2, mr);
+    obs_text(c, 42, LAND ? 5 : 7, "PERISCOPE", OBS_FONT_TITLE, OBS_PAPER, DISPLAY_W - 108, OBS_ALIGN_LEFT);
+
+    char ver[40];
+    snprintf(ver, sizeof ver, "%.24s // POST", esp_app_get_description()->version);
+    obs_micro(c, 42, LAND ? 22 : 27, ver, OBS_SLATE, OBS_ALIGN_LEFT);
+    obs_pill(c, DISPLAY_W - 56, LAND ? 8 : 10, 50, 14, "BOOT", OBS_BADGE_LIVE);
+
+    // Octagonal diagnostic aperture
+    obs_aperture(c, AP_X, AP_Y, AP_W, AP_H, OBS_DIM_GREEN, OBS_GREEN);
+
+    for (int i = 0; i < MAX_ROWS; i++) {
+        if (s_rows[i].name[0]) draw_row_into(c, i);
+    }
+
+    draw_dock_into(c);
+}
+
+static void draw_row_cb(obs_canvas_t *c, void *ctx)
+{
+    draw_row_into(c, *(const int *)ctx);
+}
+
+static void draw_dock_cb(obs_canvas_t *c, void *ctx)
+{
+    (void)ctx;
+    draw_dock_into(c);
 }
 
 static void draw_row(int i)
 {
-    static const char *const RES[] = { "OK", "FAIL", "NONE", "SKIP" };
-    static const uint16_t COL[] = { COLOR_GREEN, COLOR_RED, COLOR_GREY, COLOR_GREY };
     const int y = ROW_Y0 + i * ROW_H;
-    const int sc = LAND ? 1 : 2;                   // name and result font
-    char name[12];
-    snprintf(name, sizeof name, "%-8.8s", s_rows[i].name);
-    display_text(8, y, name, COLOR_WHITE, COLOR_BLACK, sc);
-    // detail: 12 characters at scale 1, centred in the row
-    char det[16];
-    snprintf(det, sizeof det, "%-12.12s", s_rows[i].detail);
-    display_text(LAND ? 120 : 108, y + (sc - 1) * 4, det, COLOR_GREY, COLOR_BLACK, 1);
-    const char *r = s_rows[i].result < 0 ? "..." : RES[s_rows[i].result];
-    const uint16_t c = s_rows[i].result < 0 ? COLOR_YELLOW : COL[s_rows[i].result];
-    char rr[6];
-    snprintf(rr, sizeof rr, "%4s", r);
-    display_text(DISPLAY_W - 8 - 4 * 6 * sc, y, rr, c, COLOR_BLACK, sc);
+    obs_render(AP_X + 4, y, AP_W - 8, ROW_H, draw_row_cb, &i);
 }
 
-static void draw_bar(void)
+static void draw_dock(void)
 {
-    const int w = DISPLAY_W - 16;
-    const int done = s_total ? w * s_n / s_total : 0;
-    display_fill(8, BAR_Y, done, 6, COLOR_CYAN);
-    display_fill(8 + done, BAR_Y, w - done, 6, RGB565(24, 24, 24));
-}
-
-static void draw_msg(void)
-{
-    char line[41];
-    snprintf(line, sizeof line, "%-40.40s", s_msg);
-    display_text(0, MSG_Y, line, s_msg_color, COLOR_BLACK, 1);
+    obs_render(0, DOCK_Y - 1, DISPLAY_W, DISPLAY_H - DOCK_Y + 1, draw_dock_cb, NULL);
 }
 
 void boot_begin(int n_steps)
 {
     s_total = n_steps;
     s_n = 0;
+    memset(s_rows, 0, sizeof s_rows);
     s_t0 = esp_timer_get_time();
-    snprintf(s_msg, sizeof s_msg, "STARTING...");
-    s_msg_color = COLOR_GREY;
-    draw_title();
-    draw_bar();
-    draw_msg();
+    snprintf(s_msg, sizeof s_msg, "INITIALIZING OBSERVATORY...");
+    s_msg_color = OBS_SLATE;
+    obs_render(0, 0, DISPLAY_W, DISPLAY_H, draw_full_cb, NULL);
 }
 
 void boot_redraw(void)
 {
-    draw_title();
-    for (int i = 0; i < s_n && i < MAX_ROWS; i++) draw_row(i);
-    draw_bar();
-    draw_msg();
+    obs_render(0, 0, DISPLAY_W, DISPLAY_H, draw_full_cb, NULL);
 }
 
 void boot_step(const char *name)
@@ -119,7 +186,7 @@ void boot_done(boot_result_t r, const char *detail)
     ESP_LOGI(TAG, "%-8s %-4s %-13s internal %+6d B (free %u) at %lld ms", s_rows[s_n].name, RES[r],
              s_rows[s_n].detail, (int)f - (int)s_free0, (unsigned)f, (esp_timer_get_time() - s_t0) / 1000);
     s_n++;
-    draw_bar();
+    draw_dock();
 }
 
 void boot_done_err(esp_err_t err, const char *detail_ok)
@@ -135,5 +202,5 @@ void boot_message(const char *msg, uint16_t color)
 {
     snprintf(s_msg, sizeof s_msg, "%s", msg);
     s_msg_color = color;
-    draw_msg();
+    draw_dock();
 }

@@ -11,6 +11,8 @@
 #include "orient.h"
 #include "find.h"
 #include "menu.h"
+#include "obs_gfx.h"
+#include "obs_theme.h"
 #include "settings.h"
 #include "touch.h"
 #include "ui.h"
@@ -26,13 +28,12 @@ static const char *TAG = "scan";
 
 // ---- Layout: portrait or landscape (ui.c) ----
 #define COLS        (ui()->plot_w)         // trace columns
-#define STATUS_Y    (ui()->status_y)       // two text lines
 #define SPEC_Y      (ui()->spec.y)
 #define SPEC_H      (ui()->spec.h)
-#define AXIS_Y      (ui()->axis_y)
 #define WF_Y        (ui()->wf.y)           // scrolling
 #define WF_H        (ui()->wf.h)
 #define LONG_PRESS_US 1000000              // BOOT held this long turns the screen
+#define HDR_PERIOD_US 100000               // 10 Hz numeric telemetry header refresh
 
 // Spectrum scale: floor - 10 dB at the bottom, 60 dB span.
 #define SPEC_BOTTOM_DB10  (-100)
@@ -96,8 +97,9 @@ static uint16_t *s_line;                    // one waterfall row, big-endian (DM
 static int16_t *s_sort;                     // pan: scratch for the floor median
 static uint32_t s_retunes;                  // retunes since boot (each may emit, D-6)
 
-static const uint16_t NODATA_SPEC = DISPLAY_BE(RGB565(24, 24, 24));
-static const uint16_t NODATA_WF = DISPLAY_BE(RGB565(36, 20, 20));
+static const uint16_t NODATA_SPEC = OBS_BE_BORDER;
+static const uint16_t NODATA_WF = OBS_BE_PANEL_DARK;
+static int64_t s_hdr_drawn;                 // last header refresh, us (0 = force redraw)
 
 static volatile int s_req_rate = -1, s_req_avg = -1;   // console requests (live)
 static volatile int s_req_band = -1, s_req_pavg = -1;  // console requests (pan)
@@ -123,12 +125,7 @@ bool scanner_tap(int x, int y)
 static void make_palette(void)
 {
     for (int i = 0; i < 256; i++) {
-        int r, g, b;
-        if (i < 64)       { r = 0;              g = 0;              b = i * 4; }
-        else if (i < 128) { r = 0;              g = (i - 64) * 4;   b = 255; }
-        else if (i < 192) { r = (i - 128) * 4;  g = 255;            b = 255 - (i - 128) * 4; }
-        else              { r = 255;            g = 255 - (i - 192) * 3; b = (i - 192) * 2; }
-        s_pal[i] = DISPLAY_BE(RGB565(r, g, b));
+        s_pal[i] = DISPLAY_BE(obs_thermal_color(i));
     }
 }
 
@@ -152,34 +149,74 @@ static void live_bins_to_columns(void)
 }
 
 // ---- Row renderers ----
-static void spec_row(int y, uint16_t *row, void *ctx)
+typedef struct {
+    int pk_col;
+    int pk_y;      // row of active peak diamond (-1 = hidden)
+    int step_db10; // dB*10 per pixel row
+} spec_ctx_t;
+
+static void spec_row(int y, uint16_t *row, void *vctx)
 {
-    static const uint16_t BG = DISPLAY_BE(RGB565(0, 0, 0));
-    static const uint16_t GRID = DISPLAY_BE(RGB565(40, 40, 40));
-    static const uint16_t FILL = DISPLAY_BE(RGB565(0, 90, 120));
-    static const uint16_t EDGE = DISPLAY_BE(RGB565(80, 255, 255));
-    static const uint16_t CTR = DISPLAY_BE(RGB565(90, 40, 40));
-    static const uint16_t HOLD = DISPLAY_BE(RGB565(255, 200, 0));
-    // dB*10 relative to floor at this row's bottom and top edges
-    const int level = SPEC_BOTTOM_DB10 + (int)((SPEC_H - 1 - y) * SPEC_DB10_PER_PX);
-    const int next = SPEC_BOTTOM_DB10 + (int)((SPEC_H - y) * SPEC_DB10_PER_PX);
-    const bool grid = (level / 100) != (next / 100);   // every 10 dB
+    const spec_ctx_t *sc = (const spec_ctx_t *)vctx;
+    const int cols = COLS, sh = SPEC_H;
     const bool live = st.mode == MODE_LIVE, hold = st.hold;
-    for (int c = 0; c < COLS; c++) {
+    const uint16_t fill = live ? OBS_BE_SPEC_FILL : OBS_BE_SPEC_FILL_PAN;
+    const uint16_t edge = live ? OBS_BE_GREEN : OBS_BE_YELLOW;
+    const uint16_t corner = live ? OBS_BE_GREEN : OBS_BE_YELLOW;
+
+    // dB*10 relative to floor at this row's bottom and top edges
+    const int level = SPEC_BOTTOM_DB10 + (sh - 1 - y) * 600 / sh;
+    const int next  = SPEC_BOTTOM_DB10 + (sh - y) * 600 / sh;
+    const int crest_hi = next + sc->step_db10;   // 2 px phosphor crest
+    const bool grid = (level / 100) != (next / 100);
+    const bool zero_line = (level <= 0 && next > 0);
+    const bool vdot = ((y & 3) == 0);
+    const bool top_or_bot = (y == 0 || y == sh - 1);
+    const bool corner_y = (y < 6 || y >= sh - 6);
+    const int q1 = cols / 4, q2 = cols / 2, q3 = (cols * 3) / 4;
+
+    for (int c = 0; c < cols; c++) {
         if (!s_valid[c]) {
-            row[c] = ((c + y) & 3) ? BG : NODATA_SPEC;   // hatched: the chip can't receive here
+            row[c] = ((c + y) & 3) ? OBS_BE_PANEL_DARK : NODATA_SPEC;
             continue;
         }
+        uint16_t px = OBS_BE_VOID_INK;
+        if (zero_line && ((c & 3) < 2)) px = OBS_BE_DIM_GREEN;
+        else if (grid && ((c & 3) == 0)) px = OBS_BE_TRACK_DARK;
+        else if (vdot && (c == q1 || c == q2 || c == q3)) px = OBS_BE_TRACK_DARK;
+
+        // Subtle left-edge 10 dB scale tick marks + center LO datum ticks
+        if ((grid || zero_line) && c < 3) px = OBS_BE_DIM_GREEN;
+        if (live && c == q2 && (y < 4 || y >= sh - 4)) px = OBS_BE_DIM_GREEN;
+
         const int v = s_col[c] - s_floor;
-        uint16_t px = grid ? GRID : BG;
-        if (live && c == COLS / 2) px = CTR;
-        if (v >= next) px = FILL;
-        else if (v >= level) px = EDGE;
+        if (v >= crest_hi) px = fill;
+        else if (v >= level) px = edge;
+
         if (hold) {
             const int h = s_hold[c] - s_floor;
-            if (h >= level && h < next) px = HOLD;
+            if (h >= level && h < crest_hi) px = OBS_BE_PINK;
+        }
+
+        // Subtle Observatory corner L-brackets (6 px arms)
+        if ((top_or_bot && (c < 6 || c >= cols - 6)) || (corner_y && (c == 0 || c == cols - 1))) {
+            px = corner;
         }
         row[c] = px;
+    }
+
+    // Active peak diamond reticle in Signal Pink (above the strongest column)
+    if (sc->pk_y >= 0) {
+        const int dy = abs(y - sc->pk_y);
+        if (dy <= 2) {
+            const int span = 2 - dy;
+            for (int dx = -span; dx <= span; dx++) {
+                const int cx = sc->pk_col + dx;
+                if (cx > 0 && cx < cols - 1) {
+                    row[cx] = (dy == 0 && dx == 0) ? OBS_BE_PAPER : OBS_BE_PINK;
+                }
+            }
+        }
     }
 }
 
@@ -199,7 +236,7 @@ static void push_waterfall_line(void)
 
 static void clear_traces(void)
 {
-    display_fill(0, WF_Y, COLS, WF_H, COLOR_BLACK);
+    display_fill(0, WF_Y, COLS, WF_H, OBS_VOID_INK);
     display_scroll_area(WF_Y, WF_H, COLS);
     for (int c = 0; c < COLS; c++) s_hold[c] = INT16_MIN;
     s_floor_init = false;
@@ -258,7 +295,7 @@ static int view_zoom(void)          // 1, 2, 4, ... (band span / view span, roun
 
 static void draw_axis(void)
 {
-    char l[16], m[16], r[16], line[80];
+    char l[16], m[16], r[16];
     if (st.mode == MODE_LIVE) {
         const int32_t half10 = RATE_MSPS[st.rate] * 5;   // rate/2 in 0.1 MHz
         fmt_mhz10(l, sizeof l, st.mhz * 10 - half10);
@@ -269,15 +306,7 @@ static void draw_axis(void)
         fmt_mhz10(m, sizeof m, (st.vlo + st.vhi) / 200);
         fmt_mhz10(r, sizeof r, st.vhi / 100);
     }
-    // left edge, centre, right edge across the plot (6 px characters)
-    const int n = COLS / 6;
-    memset(line, ' ', n);
-    line[n] = 0;
-    const int lm = (int)strlen(m), lr = (int)strlen(r);
-    memcpy(line, l, strlen(l));
-    memcpy(line + (n - lm) / 2, m, lm);
-    memcpy(line + n - lr, r, lr);
-    display_text(0, AXIS_Y, line, COLOR_GREY, COLOR_BLACK, 1);
+    ui_draw_axis(l, m, r, st.mode == MODE_LIVE);
 }
 
 // Nav group: < > move (live: retune by the step; pan: half a view), - +
@@ -285,21 +314,78 @@ static void draw_axis(void)
 static void draw_buttons(void)
 {
     char o1[10], o2[10];
+    const char *t1, *t2 = "AVG";
     if (st.mode == MODE_LIVE) {
-        snprintf(o1, sizeof o1, "S%u", STEPS[st.step]);
-        snprintf(o2, sizeof o2, "A%u", AVGS[st.avg]);
+        t1 = "STEP";
+        snprintf(o1, sizeof o1, "%uM", STEPS[st.step]);
+        snprintf(o2, sizeof o2, "%u", AVGS[st.avg]);
     } else {
+        t1 = "BAND";
         snprintf(o1, sizeof o1, "%s", BANDS[st.band].name);
-        snprintf(o2, sizeof o2, "A%u", PAN_AVGS[st.pavg]);
+        snprintf(o2, sizeof o2, "%u", PAN_AVGS[st.pavg]);
     }
-    const char *lab[UI_NBTN] = { "<", "-", "+", ">", o1, o2, "HOLD", "MENU" };
-    ui_draw_buttons(lab, st.hold ? 1u << UI_OPT3 : 0);
+    const ui_btn_t btns[UI_NBTN] = {
+        [UI_LEFT]  = { NULL, "<" },
+        [UI_MINUS] = { NULL, "-" },
+        [UI_PLUS]  = { NULL, "+" },
+        [UI_RIGHT] = { NULL, ">" },
+        [UI_OPT1]  = { t1,   o1 },
+        [UI_OPT2]  = { t2,   o2 },
+        [UI_OPT3]  = { NULL, "HOLD" },
+        [UI_MENU]  = { NULL, "MENU" },
+    };
+    ui_draw_buttons(btns, st.hold ? 1u << UI_OPT3 : 0);
+}
+
+static void draw_status_header(const char *pkf, int pkdb, int fps10)
+{
+    char pri[32], meta[24], sub_l[40], sub_r[24];
+    ui_header_t h = { 0 };
+    if (st.mode == MODE_LIVE) {
+        h.sigil = OBS_SIGIL_WAVE;
+        snprintf(pri, sizeof pri, "%lu MHZ", (unsigned long)st.mhz);
+        snprintf(meta, sizeof meta, "%uM A%u", RATE_MSPS[st.rate], AVGS[st.avg]);
+        h.primary_color = OBS_YELLOW;
+        h.accent_color = st.paused ? OBS_RED : OBS_GREEN;
+        h.badge = st.paused ? "PAUSE" : "LIVE";
+        h.badge_tone = st.paused ? OBS_BADGE_FAULT : OBS_BADGE_LIVE;
+        snprintf(sub_r, sizeof sub_r, "%d.%d FPS", fps10 / 10, fps10 % 10);
+    } else {
+        h.sigil = OBS_SIGIL_BARS;
+        snprintf(pri, sizeof pri, "%ld-%ld", (long)(st.vlo / 1000), (long)((st.vhi + 999) / 1000));
+        snprintf(meta, sizeof meta, "%s A%u", BANDS[st.band].name, PAN_AVGS[st.pavg]);
+        h.primary_color = OBS_YELLOW;
+        h.accent_color = st.paused ? OBS_RED : OBS_YELLOW;
+        h.badge = st.paused ? "PAUSE" : "PAN";
+        h.badge_tone = st.paused ? OBS_BADGE_FAULT : OBS_BADGE_WARN;
+        snprintf(sub_r, sizeof sub_r, "%d.%d SW/S", fps10 / 10, fps10 % 10);
+    }
+    if (st.paused) {
+        snprintf(sub_l, sizeof sub_l, "PAUSED // PRESS BOOT");
+        h.sub_left_color = OBS_RED;
+        h.sub_left_dot = false;
+    } else if (pkf) {
+        snprintf(sub_l, sizeof sub_l, "PK %s %+dDB", pkf, pkdb);
+        h.sub_left_color = pkdb >= 10 ? OBS_PINK : OBS_PAPER;
+        h.sub_left_dot = true;
+    } else {
+        snprintf(sub_l, sizeof sub_l, "SCANNING...");
+        h.sub_left_color = OBS_SLATE;
+        h.sub_left_dot = false;
+    }
+    h.primary = pri;
+    h.meta = meta;
+    h.sub_left = sub_l;
+    h.sub_right = sub_r;
+    h.sub_right_color = OBS_SLATE;
+    ui_draw_header(&h);
+    s_hdr_drawn = esp_timer_get_time();
 }
 
 static void redraw_chrome(void)
 {
-    display_fill(0, STATUS_Y, COLS, 16, COLOR_BLACK);
-    display_fill(0, AXIS_Y, COLS, 8, COLOR_BLACK);
+    s_hdr_drawn = 0;
+    draw_status_header(NULL, 0, 0);
     draw_axis();
     draw_buttons();
 }
@@ -318,6 +404,7 @@ static void retune(uint32_t mhz)
     st.mhz = mhz;
     esp_err_t err = tune(mhz);
     ESP_LOGI(TAG, "tune %lu MHz: %s", (unsigned long)mhz, esp_err_to_name(err));
+    s_hdr_drawn = 0;
     draw_axis();
 }
 
@@ -505,6 +592,7 @@ static void on_tap(int x, int y)
                 const int r = st.rate + dir;          // the rate table runs 80 -> 4 MS/s
                 if (r >= 0 && r < (int)sizeof RATE_DIV) {
                     st.rate = r;
+                    s_hdr_drawn = 0;
                     draw_axis();
                 }
             } else {
@@ -526,6 +614,7 @@ static void on_tap(int x, int y)
         case UI_OPT2:
             if (live) st.avg = (st.avg + 1) % (int)sizeof AVGS;
             else st.pavg = (st.pavg + 1) % (int)sizeof PAN_AVGS;
+            s_hdr_drawn = 0;
             break;
         case UI_OPT3:
             st.hold = !st.hold;
@@ -821,10 +910,21 @@ static int peak_column(bool skip_centre)
     return pk < 0 ? 0 : pk;
 }
 
-static void draw_frame(void)
+static void draw_frame(int pk)
 {
     push_waterfall_line();
-    display_render(0, SPEC_Y, COLS, SPEC_H, spec_row, NULL);
+    const int sh = SPEC_H;
+    const int pk_v = s_col[pk] - s_floor;
+    int pk_y = -1;
+    if (pk_v >= 60) {   // show active Signal Pink peak diamond for peaks >= +6 dB
+        int row = sh - 1 - (pk_v - SPEC_BOTTOM_DB10) * sh / 600;
+        if (row < 6) row = 6;
+        if (row > sh - 4) row = sh - 4;
+        pk_y = row - 4;
+        if (pk_y < 3) pk_y = 3;
+    }
+    spec_ctx_t ctx = { .pk_col = pk, .pk_y = pk_y, .step_db10 = 600 / sh };
+    display_render(0, SPEC_Y, COLS, sh, spec_row, &ctx);
 }
 
 void scanner_dump(void)
@@ -876,7 +976,7 @@ void scanner_run(touch_cal_t *cal)
         return;
     }
     make_palette();
-    display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
+    display_fill(0, 0, DISPLAY_W, DISPLAY_H, OBS_VOID_INK);
     st.mhz = capture_tuned_mhz() ? capture_tuned_mhz() : 2437;
     // First boot, or "start in menu": the menu. Otherwise resume the last mode.
     const uint8_t last = settings_get(SET_LAST_MODE, 0xff);
@@ -901,7 +1001,6 @@ void scanner_run(touch_cal_t *cal)
     int64_t t_win = esp_timer_get_time(), t_cap = 0, t_dsp = 0, t_draw = 0;
     pan_times_t pt = { 0 };
     uint32_t retunes_win = s_retunes;
-    char status[96];
     int fps10 = 0;
 
     for (;;) {
@@ -948,8 +1047,9 @@ void scanner_run(touch_cal_t *cal)
             } else if (!long_done && st.mode != MODE_MENU) {
                 st.paused = !st.paused;
                 ESP_LOGI(TAG, "%s", st.paused ? "paused" : "running");
-                if (st.paused) {
-                    display_text(0, STATUS_Y + 8, "PAUSED: PRESS BOOT TO RESUME            ", COLOR_RED, COLOR_BLACK, 1);
+                if (st.mode == MODE_LIVE || st.mode == MODE_PAN) {
+                    s_hdr_drawn = 0;
+                    draw_status_header(NULL, 0, fps10);
                 }
             }
             last_btn = b;
@@ -1042,26 +1142,20 @@ void scanner_run(touch_cal_t *cal)
         for (int c = 0; c < COLS; c++) if (s_valid[c] && s_col[c] > s_hold[c]) s_hold[c] = s_col[c];
 
         // ---- draw ----
-        draw_frame();
         const int pk = peak_column(st.mode == MODE_LIVE);
         const int pkdb = (s_col[pk] - s_floor) / 10;
-        char pkf[16], status2[64];
-        // two 40-character lines
+        draw_frame(pk);
+        char pkf[16];
         if (st.mode == MODE_LIVE) {
             fmt_mhz10(pkf, sizeof pkf,
                       (int32_t)st.mhz * 10 + (pk - COLS / 2) * RATE_MSPS[st.rate] * 10 / COLS);
-            snprintf(status, sizeof status, "LIVE %4lu MHZ %2u MS/S A%-2u %4d.%d FPS",
-                     (unsigned long)st.mhz, RATE_MSPS[st.rate], AVGS[st.avg], fps10 / 10, fps10 % 10);
         } else {
             fmt_mhz10(pkf, sizeof pkf, x_to_khz(pk) / 100);
-            snprintf(status, sizeof status, "PAN %ld-%ld %ldM %dLO A%u %d.%d SW/S", (long)(st.vlo / 1000),
-                     (long)((st.vhi + 999) / 1000), (long)((st.vhi - st.vlo) / 1000), s_plan_n, PAN_AVGS[st.pavg],
-                     fps10 / 10, fps10 % 10);
         }
-        snprintf(status2, sizeof status2, "PEAK %s MHZ %+3d DB%s", pkf, pkdb,
-                 st.paused ? "   PAUSED" : "         ");
-        display_text(0, STATUS_Y, status, COLOR_YELLOW, COLOR_BLACK, 1);
-        display_text(0, STATUS_Y + 8, status2, COLOR_CYAN, COLOR_BLACK, 1);
+        const int64_t t_now_hdr = esp_timer_get_time();
+        if (!s_hdr_drawn || t_now_hdr - s_hdr_drawn >= HDR_PERIOD_US) {
+            draw_status_header(pkf, pkdb, fps10);
+        }
         const int64_t t3 = esp_timer_get_time();
         t_draw += t3 - t2;
 
