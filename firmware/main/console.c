@@ -157,6 +157,9 @@ static void cmd(char *line)
         const int l = atoi(argv[1]);
         if (l == 0 || (l >= 5 && l <= 9)) { scanner_pan_fft(l); printf("@OK panfft\n"); }
         else printf("@ERR panfft <0 | 5-9>\n");
+    } else if (!strcmp(argv[0], "drag") && argc == 2) {
+        bool ok = scanner_drag(atoi(argv[1]));
+        printf(ok ? "@OK drag\n" : "@ERR drag <dx -240..240, not 0>\n");
     } else if (!strcmp(argv[0], "tap") && argc == 3) {
         bool ok = scanner_tap(atoi(argv[1]), atoi(argv[2]));
         printf(ok ? "@OK tap\n" : "@ERR tap <x 0-239> <y 0-319>\n");

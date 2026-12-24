@@ -25,6 +25,8 @@ void scanner_pan_fft(int log2n);
 
 // Bench: a tap at screen (x, y), handled like a touch press.
 bool scanner_tap(int x, int y);
+// Bench: a sideways drag of dx pixels on the traces.
+bool scanner_drag(int dx);
 
 // Host bench: prints the panorama columns and peak hold (@PAN/@COL/@HOLD).
 void scanner_dump(void);

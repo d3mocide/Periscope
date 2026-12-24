@@ -4,6 +4,46 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-25 — Panorama zoom and drag
+
+**Why:** Will: the whole band at once is a good overview but hard to use.
+
+**What:**
+- The panorama shows a *view* inside the band. Zoom steps along a fixed
+  ladder: the whole band, then 400 / 200 / 100 / 50 / 20 MHz (spans of 80% of
+  the band or more are skipped). The view is centred on whole MHz and kept
+  inside the band.
+- Controls:
+  - **OUT / IN** buttons (slots 3 and 4) zoom around the centre.
+  - **Tap the trace** to zoom in around the tap; at 20 MHz a tap opens live
+    mode there, as before.
+  - **Drag sideways** (24 px or more) moves the view; in live mode a drag
+    retunes.
+  - **Long press** still opens Find (a drag cancels it).
+  - **Band button** resets to the whole band.
+- The sweep plans tunings and the FFT size for the view only, so zooming in
+  also speeds it up. The peak hold clears on every view change.
+- Status line shows the view edges and span ("PAN 5490-5510 20M ...").
+  `pandump` reports lo_khz/hi_khz/zoom. New bench `drag <dx>` command.
+
+**Bench** (injected taps and drags, avg 4, sweeps/s):
+
+| Span | 5G | 2.4W | 2.4 |
+|---|---|---|---|
+| Whole band | 5.8 | 8.1 | 22.1 |
+| 400 MHz | 7.4 | – | – |
+| 200 MHz | 13.7 | – | – |
+| 100 MHz | 21.0 | – | – |
+| 50 MHz | 22.2 | – | 23.4 |
+| 20 MHz (4 LOs) | 33.1 | 33.3 | 33.3 |
+
+- IN then OUT retraces the same views. A drag of 60 / −120 px at 20 MHz moved
+  the view by −5 / +10 MHz.
+- At 20 MHz the view is stitched from 4 tunings with spur choice, against a
+  single tuning in live mode.
+
+---
+
 ## 2026-12-25 — Boot self-test screen; internal RAM 16.8 → 66 KB free
 
 **Boot screen** (`boot.c`, replaces the P0 test pattern):

@@ -73,6 +73,7 @@ static const uint8_t PAN_AVGS[] = { 1, 2, 4, 8 };
 
 typedef enum { MODE_LIVE, MODE_PAN, MODE_FIND, MODE_MENU } scan_mode_t;
 #define FIND_PRESS_US 600000     // hold on the spectrum or waterfall this long to open Find
+#define DRAG_PX       24         // a press that moves this far sideways is a drag
 
 typedef struct {
     scan_mode_t mode;
@@ -81,6 +82,7 @@ typedef struct {
     int rate, step, avg;          // live: indices into the tables above
     int band, pavg;               // pan: indices
     bool hold;                    // pan: peak hold trace
+    int32_t vlo, vhi;             // pan: the view inside the band, kHz (zoom)
     bool paused;
 } scan_state_t;
 
@@ -105,6 +107,15 @@ static volatile int s_req_rate = -1, s_req_avg = -1;   // console requests (live
 static volatile int s_req_band = -1, s_req_pavg = -1;  // console requests (pan)
 static volatile int32_t s_req_find;                    // console request (find), kHz
 static volatile int s_req_tap = -1;                    // console tap, y * 1000 + x (bench)
+
+static volatile int s_req_drag;                        // console drag, pixels (bench)
+
+bool scanner_drag(int dx)
+{
+    if (!dx || dx < -DISPLAY_W || dx > DISPLAY_W) return false;
+    s_req_drag = dx;
+    return true;
+}
 
 bool scanner_tap(int x, int y)
 {
@@ -205,6 +216,50 @@ static void fmt_mhz10(char *b, size_t n, int32_t mhz10)
     snprintf(b, n, "%d.%d", (int)(mhz10 / 10) % 100000, (int)(mhz10 % 10 < 0 ? -(mhz10 % 10) : mhz10 % 10));
 }
 
+// ---- Panorama view (zoom) ----
+#define PAN_MIN_SPAN_KHZ 20000      // deepest zoom: about one capture's width
+
+static int32_t band_lo_khz(void) { return BANDS[st.band].lo * 1000; }
+static int32_t band_hi_khz(void) { return BANDS[st.band].hi * 1000; }
+
+static void view_reset(void)
+{
+    st.vlo = band_lo_khz();
+    st.vhi = band_hi_khz();
+}
+
+// Zoom ladder: the whole band, then these spans (those under 80% of the band).
+static const int32_t ZOOM_SPANS_KHZ[] = { 400000, 200000, 100000, 50000, PAN_MIN_SPAN_KHZ };
+#define N_ZOOM ((int)(sizeof ZOOM_SPANS_KHZ / sizeof ZOOM_SPANS_KHZ[0]))
+
+// Sets the view to `span` around `centre` (whole MHz), kept inside the band.
+static void view_set(int32_t centre, int32_t span)
+{
+    const int32_t blo = band_lo_khz(), bhi = band_hi_khz();
+    if (span >= bhi - blo) {
+        view_reset();
+        return;
+    }
+    if (span < PAN_MIN_SPAN_KHZ) span = PAN_MIN_SPAN_KHZ;
+    centre = (centre + 500) / 1000 * 1000;
+    int32_t lo = centre - span / 2;
+    if (lo < blo) lo = blo;
+    if (lo + span > bhi) lo = bhi - span;
+    st.vlo = lo;
+    st.vhi = lo + span;
+}
+
+static bool view_valid(void)
+{
+    return st.vhi > st.vlo && st.vlo >= band_lo_khz() && st.vhi <= band_hi_khz();
+}
+
+static int view_zoom(void)          // 1, 2, 4, ... (band span / view span, rounded)
+{
+    const int32_t span = st.vhi - st.vlo;
+    return span > 0 ? (int)((band_hi_khz() - band_lo_khz() + span / 2) / span) : 1;
+}
+
 static void draw_axis(void)
 {
     char l[16], m[16], r[16], line[80];
@@ -214,10 +269,9 @@ static void draw_axis(void)
         fmt_mhz10(m, sizeof m, st.mhz * 10);
         fmt_mhz10(r, sizeof r, st.mhz * 10 + half10);
     } else {
-        const band_t *b = &BANDS[st.band];
-        snprintf(l, sizeof l, "%u", b->lo);
-        snprintf(m, sizeof m, "%u", (b->lo + b->hi) / 2);
-        snprintf(r, sizeof r, "%u", b->hi);
+        fmt_mhz10(l, sizeof l, st.vlo / 100);
+        fmt_mhz10(m, sizeof m, (st.vlo + st.vhi) / 200);
+        fmt_mhz10(r, sizeof r, st.vhi / 100);
     }
     // 40 characters: left edge, centre, right edge
     snprintf(line, sizeof line, "%-15.15s%-10.10s%15.15s", l, m, r);
@@ -238,6 +292,8 @@ static void draw_buttons(void)
         snprintf(lab[0], sizeof lab[0], "%s", BANDS[st.band].name);
         snprintf(lab[1], sizeof lab[1], "A%u", PAN_AVGS[st.pavg]);
         snprintf(lab[2], sizeof lab[2], "%s", st.hold ? "HOLD" : "hold");
+        snprintf(lab[3], sizeof lab[3], "OUT");
+        snprintf(lab[4], sizeof lab[4], "IN");
         snprintf(lab[5], sizeof lab[5], "LIVE");
     }
     snprintf(lab[6], sizeof lab[6], "FIND");   // Find on the strongest signal shown
@@ -289,16 +345,40 @@ static void enter_live(uint32_t mhz)
 
 static void build_plan(void);
 
+// Opens the panorama on the current view (the whole band if there is none yet).
 static void enter_pan(void)
 {
     st.mode = MODE_PAN;
     settings_set(SET_LAST_MODE, 1);
     settings_set(SET_LAST_BAND, (uint8_t)st.band);
+    if (!view_valid()) view_reset();
     build_plan();
+    for (int c = 0; c < DISPLAY_W; c++) s_hold[c] = INT16_MIN;
     clear_traces();
     redraw_chrome();
-    ESP_LOGI(TAG, "panorama %s %u-%u MHz, avg %u", BANDS[st.band].name, BANDS[st.band].lo, BANDS[st.band].hi,
-             PAN_AVGS[st.pavg]);
+    ESP_LOGI(TAG, "panorama %s view %ld-%ld kHz (x%d), avg %u", BANDS[st.band].name, (long)st.vlo, (long)st.vhi,
+             view_zoom(), PAN_AVGS[st.pavg]);
+}
+
+// One step along the zoom ladder around centre (kHz): dir +1 in, -1 out.
+static void pan_zoom(int dir, int32_t centre)
+{
+    const int32_t span = st.vhi - st.vlo, band = band_hi_khz() - band_lo_khz();
+    int32_t next = span;
+    if (dir > 0) {
+        for (int i = 0; i < N_ZOOM; i++) {
+            if (ZOOM_SPANS_KHZ[i] < span && ZOOM_SPANS_KHZ[i] * 5 < band * 4) { next = ZOOM_SPANS_KHZ[i]; break; }
+        }
+        if (next == span) return;                                   // deepest already
+    } else {
+        next = band;
+        for (int i = N_ZOOM - 1; i >= 0; i--) {
+            if (ZOOM_SPANS_KHZ[i] > span && ZOOM_SPANS_KHZ[i] * 5 < band * 4) { next = ZOOM_SPANS_KHZ[i]; break; }
+        }
+        if (span >= band) return;                                   // whole band already
+    }
+    view_set(centre, next);
+    enter_pan();
 }
 
 static void enter_find(int32_t khz)
@@ -369,8 +449,7 @@ bool scanner_hold_reset(void)
 static int32_t x_to_khz(int x)
 {
     if (st.mode == MODE_PAN) {
-        const band_t *b = &BANDS[st.band];
-        return b->lo * 1000 + (int32_t)((int64_t)(2 * x + 1) * (b->hi - b->lo) * 1000 / (2 * DISPLAY_W));
+        return st.vlo + (int32_t)((int64_t)(2 * x + 1) * (st.vhi - st.vlo) / (2 * DISPLAY_W));
     }
     return (int32_t)st.mhz * 1000 + (int32_t)((int64_t)(2 * x + 1 - DISPLAY_W) * RATE_MSPS[st.rate] * 1000 / (2 * DISPLAY_W));
 }
@@ -435,8 +514,11 @@ static void on_tap(int x, int y)
             switch (i) {
             case 0:
                 st.band = (st.band + 1) % (int)(sizeof BANDS / sizeof BANDS[0]);
+                view_reset();
                 enter_pan();
                 return;
+            case 3: pan_zoom(-1, (st.vlo + st.vhi) / 2); return;
+            case 4: pan_zoom(+1, (st.vlo + st.vhi) / 2); return;
             case 1: st.pavg = (st.pavg + 1) % (int)sizeof PAN_AVGS; break;
             case 2:
                 st.hold = !st.hold;
@@ -454,10 +536,26 @@ static void on_tap(int x, int y)
             const int32_t mhz = (int32_t)st.mhz + (off10 >= 0 ? (off10 + 5) / 10 : (off10 - 5) / 10);
             if (mhz != (int32_t)st.mhz) retune((uint32_t)mhz);
         } else {
-            // open the tapped frequency in live mode
+            // zoom in around the tap; at the deepest zoom, open it in live mode
             const int32_t khz = x_to_khz(x);
-            if (rx_ok_khz(khz)) enter_live((uint32_t)((khz + 500) / 1000));
+            if (st.vhi - st.vlo > PAN_MIN_SPAN_KHZ) pan_zoom(+1, khz);
+            else if (rx_ok_khz(khz)) enter_live((uint32_t)((khz + 500) / 1000));
         }
+    }
+}
+
+// A sideways drag on the traces by dx pixels: moves the view so the spectrum
+// follows the finger (pan: the panorama view, live: the tuned frequency).
+static void on_drag(int dx)
+{
+    if (st.mode == MODE_PAN) {
+        const int32_t span = st.vhi - st.vlo;
+        if (span >= band_hi_khz() - band_lo_khz()) return;   // whole band: nothing to move
+        view_set((st.vlo + st.vhi) / 2 - (int32_t)((int64_t)dx * span / DISPLAY_W), span);
+        enter_pan();
+    } else if (st.mode == MODE_LIVE) {
+        const int32_t mhz = (int32_t)st.mhz - dx * RATE_MSPS[st.rate] / DISPLAY_W;
+        if (mhz != (int32_t)st.mhz) retune((uint32_t)mhz);
     }
 }
 
@@ -513,7 +611,7 @@ void scanner_pan_fft(int log2n)
 static void build_plan(void)
 {
     const band_t *b = &BANDS[st.band];
-    const int32_t f0 = b->lo * 1000, f1 = b->hi * 1000, span = f1 - f0;
+    const int32_t f0 = st.vlo, f1 = st.vhi, span = f1 - f0;
     int32_t los[PAN_MAX_LO];
     int n = 0;
     for (int32_t lo = f0 - PAN_STEP_KHZ / 2; lo <= f1 + PAN_STEP_KHZ / 2 && n < PAN_MAX_LO; lo += PAN_STEP_KHZ) {
@@ -728,9 +826,9 @@ static void draw_frame(void)
 void scanner_dump(void)
 {
     // host bench: band edges, floor, then per-column current and peak-hold values (dB*10, 'x' = no data)
-    const band_t *b = &BANDS[st.band];
-    printf("@PAN mode=%s lo=%u hi=%u cols=%d floor=%d retunes=%lu\n", st.mode == MODE_PAN ? "pan" : "live",
-           b->lo, b->hi, DISPLAY_W, s_floor, (unsigned long)s_retunes);
+    printf("@PAN mode=%s lo=%ld hi=%ld lo_khz=%ld hi_khz=%ld zoom=%d cols=%d floor=%d retunes=%lu\n",
+           st.mode == MODE_PAN ? "pan" : "live", (long)(st.vlo / 1000), (long)(st.vhi / 1000), (long)st.vlo,
+           (long)st.vhi, view_zoom(), DISPLAY_W, s_floor, (unsigned long)s_retunes);
     for (int pass = 0; pass < 2; pass++) {
         printf(pass ? "@HOLD" : "@COL");
         for (int c = 0; c < DISPLAY_W; c++) {
@@ -789,7 +887,8 @@ void scanner_run(touch_cal_t *cal)
     }
 
     bool was_pressed = false, press_pending = false;
-    int press_x = 0, press_y = 0;
+    int press_x = 0, press_y = 0, last_x = 0;
+    bool dragging = false;
     int64_t t_press = 0;
     int last_btn = 1;
     int64_t t_btn = 0;
@@ -813,15 +912,24 @@ void scanner_run(touch_cal_t *cal)
                     press_pending = false;
                 } else {
                     press_pending = true;
+                    dragging = false;
+                    last_x = press_x;
                     t_press = tn;
                 }
-            } else if (t.pressed && press_pending && tn - t_press >= FIND_PRESS_US) {
-                press_pending = false;
-                const int32_t khz = x_to_khz(press_x);
-                if (rx_ok_khz(khz)) enter_find(khz);
+            } else if (t.pressed && press_pending) {
+                int sx, sy;
+                touch_cal_map(cal, &t, &sx, &sy);
+                last_x = sx;
+                if (abs(sx - press_x) >= DRAG_PX) dragging = true;   // a drag is never a long press
+                if (!dragging && tn - t_press >= FIND_PRESS_US) {
+                    press_pending = false;
+                    const int32_t khz = x_to_khz(press_x);
+                    if (rx_ok_khz(khz)) enter_find(khz);
+                }
             } else if (!t.pressed && was_pressed && press_pending) {
                 press_pending = false;
-                on_tap(press_x, press_y);
+                if (dragging) on_drag(last_x - press_x);
+                else on_tap(press_x, press_y);
             }
             was_pressed = t.pressed;
         }
@@ -859,6 +967,12 @@ void scanner_run(touch_cal_t *cal)
             on_tap(v % 1000, v / 1000);
             ESP_LOGI(TAG, "tap %d,%d -> mode %d screen %d", v % 1000, v / 1000, st.mode, (int)menu_screen());
         }
+        if (s_req_drag) {
+            const int dx = s_req_drag;
+            s_req_drag = 0;
+            on_drag(dx);
+            ESP_LOGI(TAG, "drag %d -> view %ld-%ld kHz", dx, (long)st.vlo, (long)st.vhi);
+        }
         if (s_req_find > 0) {
             enter_find(s_req_find);
             s_req_find = 0;
@@ -871,6 +985,7 @@ void scanner_run(touch_cal_t *cal)
         }
         if (s_req_band >= 0) {
             st.band = s_req_band; st.pavg = s_req_pavg; s_req_band = -1;
+            view_reset();
             enter_pan();
         }
         if (st.paused) {
@@ -934,11 +1049,10 @@ void scanner_run(touch_cal_t *cal)
             snprintf(status, sizeof status, "LIVE %4lu MHZ %2u MS/S A%-2u %4d.%d FPS",
                      (unsigned long)st.mhz, RATE_MSPS[st.rate], AVGS[st.avg], fps10 / 10, fps10 % 10);
         } else {
-            const band_t *bd = &BANDS[st.band];
-            const int32_t span = (bd->hi - bd->lo) * 1000;
-            fmt_mhz10(pkf, sizeof pkf, (bd->lo * 1000 + (int32_t)((int64_t)(2 * pk + 1) * span / (2 * DISPLAY_W))) / 100);
-            snprintf(status, sizeof status, "PAN %u-%u %2dLO A%u %3d.%d SW/S",
-                     bd->lo, bd->hi, s_plan_n, PAN_AVGS[st.pavg], fps10 / 10, fps10 % 10);
+            fmt_mhz10(pkf, sizeof pkf, x_to_khz(pk) / 100);
+            snprintf(status, sizeof status, "PAN %ld-%ld %ldM %dLO A%u %d.%d SW/S", (long)(st.vlo / 1000),
+                     (long)((st.vhi + 999) / 1000), (long)((st.vhi - st.vlo) / 1000), s_plan_n, PAN_AVGS[st.pavg],
+                     fps10 / 10, fps10 % 10);
         }
         snprintf(status2, sizeof status2, "PEAK %s MHZ %+3d DB%s", pkf, pkdb,
                  st.paused ? "   PAUSED" : "         ");
