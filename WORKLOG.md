@@ -4,6 +4,17 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-23 — P1 closed
+
+Will called P1 done with the software DC blocker as the DC fix. Chip DC
+calibration (spec §10) was evaluated and gave **no measurable improvement**
+(previous entry). `dccal` stays as a console command and is never run
+automatically, since each run is a D-6 emission for no benefit. Hardware
+DC-DAC steering (spec §10.3) is noted as an optional later improvement; it
+needs manual gain, which is still spec open question 3.
+
+---
+
 ## 2026-12-23 — P1: chip DC calibration per R-3 runs, but doesn't reduce the spike
 
 - Spec §10 steps 0–7 in `capture_dc_cal()`: PHY lock, link-time wrap of

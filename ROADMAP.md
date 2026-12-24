@@ -28,17 +28,21 @@ and read back, and the pin table updated with bench tags. **Met 2026-12-23**
   which stays banned.)
 - [x] Resolve spec open questions 1 and 2 on the bench. (Done = bit 18; lane =
   the formula value 0x006DA658.)
-- [ ] Per-frequency DC calibration (spec §10) checked on our PHY library.
-  (2026-12-23: runs per R-3, wrapper verified, but the spike isn't reduced: the
-  PHY's DC tables barely change with frequency. A software DC blocker removes it:
-  19–32 dB down to ≤ 0 dB over neighbouring bins.)
-- [x] A check script that bans the transmit functions (spec §12) and fails
-  the build if one appears.
+- [x] Per-frequency DC calibration (spec §10) checked on our PHY library.
+  **Evaluated 2026-12-23: no measurable improvement.** It runs per R-3 (wrapper
+  verified, receiver alive after the retune), but the spike stays at 23–28 dB.
+  The `dccal` console command stays for experiments and never runs
+  automatically: each run is a D-6 emission with no benefit. **The fix is the
+  software DC blocker** (19–32 dB down to ≤ 0 dB over neighbouring bins).
+- [ ] Optional, later: hardware DC-DAC steering (spec §10.3). Needs manual gain
+  (spec open question 3).
 
 **Gate:** a known signal at a known frequency shows up in a host plot of a
 captured snapshot. Candidates: a Wi-Fi AP's channel; an 802.15.4 emitter on a
 set channel (2405 + 5·(k − 11) MHz); a BLE advertiser on 2402/2426/2480 MHz.
 DC spike reduced after calibration. Statics below `0x40820000`.
+**Met 2026-12-23** (Will): Wi-Fi OFDM at 2462 MHz in a host plot; DC spike
+removed by the software DC blocker; statics end 0x4081d3e0.
 
 ## P2 — Spectrum and waterfall on the device
 
