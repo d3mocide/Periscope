@@ -10,3 +10,12 @@ void scanner_run(const touch_cal_t *cal);
 // Sets rate and averaging by table index (from the host console). Returns
 // false if either index is out of range.
 bool scanner_set(int rate_idx, int avg_idx);
+
+// Switches to the panorama with a band and averaging index (from the host
+// console). Returns false if either index is out of range.
+bool scanner_pan(int band_idx, int avg_idx);
+
+// Host bench: prints the panorama columns and peak hold (@PAN/@COL/@HOLD).
+void scanner_dump(void);
+// Clears the peak-hold trace.
+bool scanner_hold_reset(void);

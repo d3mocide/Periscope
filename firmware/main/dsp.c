@@ -15,6 +15,13 @@ static uint8_t *s_log2frac;         // log2(1 + m/256) * 256
 static uint16_t *s_rev;
 static int32_t *s_re, *s_im;
 static uint64_t *s_acc;
+static uint8_t s_gmin, s_gmax;      // AGC gain index range of the last spectrum's samples
+
+void dsp_last_gain(uint8_t *mn, uint8_t *mx)
+{
+    *mn = s_gmin;
+    *mx = s_gmax;
+}
 
 static void *alloc(size_t n)
 {
@@ -85,10 +92,21 @@ int dsp_spectrum(const uint32_t *w, uint32_t count, int16_t *out)
 {
     if (count < DSP_SKIP + DSP_N) return 0;
     int32_t si = 0, sq = 0;
+    uint32_t gmin = 0xff, gmax = 0;
     for (uint32_t n = 0; n < count; n++) {
         si += sx10(w[n]);
         sq += sx10(w[n] >> 10);
+        // spec section 5: gain index in bits 20-27. Bit 27 reads as a flag on the
+        // bench (rare values 171-209 whose low 7 bits match the neighbours), so
+        // the index is taken as 7 bits.
+        const uint32_t g = (w[n] >> 20) & 0x7f;
+        if (n >= DSP_SKIP) {
+            if (g < gmin) gmin = g;
+            if (g > gmax) gmax = g;
+        }
     }
+    s_gmin = (uint8_t)gmin;
+    s_gmax = (uint8_t)gmax;
     const int32_t mi = si / (int32_t)count, mq = sq / (int32_t)count;
     // DC blocker in Q4 so the slow pole keeps its precision.
     int32_t xi1 = 0, xq1 = 0, yi = 0, yq = 0;

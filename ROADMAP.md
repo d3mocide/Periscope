@@ -64,11 +64,16 @@ settings on 2462 MHz Wi-Fi (WORKLOG 2026-12-23). Will checked the screen on
 
 ## P3 — Panorama
 
-- [ ] Step the LO across 2.4 GHz and 5 GHz and stitch the steps, skipping
-  ranges the chip can't receive.
+- [x] Step the LO across 2.4 GHz and 5 GHz and stitch the steps, skipping
+  ranges the chip can't receive. Uses 8 MHz LO steps. Each column comes from
+  the LO with the lowest idle-gain floor, which routes around LO-tied spurs.
 
 **Gate:** a full-band 2.4 GHz sweep rate measured on hardware, with known
 emitters in the right places.
+
+*Status:* measured 8.3–12.4 sweeps/s over 2400–2500 MHz (WORKLOG
+2026-12-24). The busy channels line up with the host's AP list at 2.4 and
+5 GHz. Still to do: a controlled emitter check (a phone hotspot) with Will.
 
 ## P4 — Find
 

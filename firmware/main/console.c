@@ -14,6 +14,8 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_rom_crc.h"
+#include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -93,6 +95,24 @@ static void cmd(char *line)
         snprintf(msg, sizeof msg, "CAP %luMHZ DIV%lu N%lu HALF%d CHG%lu %luUS", best.mhz, best.divider,
                  best.count, best.half, best.changed[best.half], best.call_us);
         show(msg);
+    } else if (!strcmp(argv[0], "tcap") && argc >= 4) {
+        // bench: tune, optional wait, capture at once (settling after a retune)
+        uint32_t mhz = strtoul(argv[1], NULL, 0), div = strtoul(argv[2], NULL, 0), n = strtoul(argv[3], NULL, 0);
+        uint32_t wait = argc >= 5 ? strtoul(argv[4], NULL, 0) : 0;
+        cap_info_t info;
+        capture_lock();
+        int64_t t0 = esp_timer_get_time();
+        esp_err_t err = capture_tune(mhz);
+        int64_t t1 = esp_timer_get_time();
+        if (wait) esp_rom_delay_us(wait);
+        if (err == ESP_OK) err = capture_snapshot(div, n, s_buf, &info);
+        capture_unlock();
+        printf("@INFO tcap tune_us=%lld wait_us=%lu\n", t1 - t0, (unsigned long)wait);
+        if (err != ESP_OK) {
+            printf("@ERR tcap %s\n", esp_err_to_name(err));
+            return;
+        }
+        dump(&info, s_buf);
     } else if (!strcmp(argv[0], "rd") && argc == 2) {
         uint32_t a = strtoul(argv[1], NULL, 16), v = 0;
         esp_err_t err = capture_read_reg(a, &v);
@@ -127,10 +147,19 @@ static void cmd(char *line)
         // scanner settings by table index: scan <rate 0-4> <avg 0-3>
         bool ok = scanner_set(atoi(argv[1]), atoi(argv[2]));
         printf(ok ? "@OK scan\n" : "@ERR scan <rate 0-4> <avg 0-3>\n");
+    } else if (!strcmp(argv[0], "pan") && argc == 3) {
+        // panorama by table index: pan <band 0-2> <avg 0-3>
+        bool ok = scanner_pan(atoi(argv[1]), atoi(argv[2]));
+        printf(ok ? "@OK pan\n" : "@ERR pan <band 0-2> <avg 0-3>\n");
+    } else if (!strcmp(argv[0], "pandump")) {
+        scanner_dump();
+    } else if (!strcmp(argv[0], "holdclr")) {
+        scanner_hold_reset();
+        printf("@OK holdclr\n");
     } else if (!strcmp(argv[0], "ping")) {
         printf("@OK pong mhz=%lu\n", (unsigned long)capture_tuned_mhz());
     } else {
-        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | ping\n");
+        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | tcap <mhz> <div> <n> [us] | ping\n");
     }
     fflush(stdout);
 }

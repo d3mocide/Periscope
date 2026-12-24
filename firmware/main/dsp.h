@@ -19,3 +19,6 @@ int dsp_spectrum(const uint32_t *words, uint32_t count, int16_t *out_db10);
 // Median of the bins inside the analog passband (central 70 %, DC excluded),
 // in tenths of a dB: the in-band noise floor (spec section 13).
 int16_t dsp_noise_floor(const int16_t *db10);
+// AGC gain index range (spec section 5, bits 20-26; bit 27 masked) over the samples the last
+// dsp_spectrum() used.
+void dsp_last_gain(uint8_t *mn, uint8_t *mx);

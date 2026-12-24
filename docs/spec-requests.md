@@ -221,3 +221,51 @@ the calibration measures?
 - Spec author's view: §10 alone isn't worth running automatically. It emits
   (D-6) and measurably does nothing here.
 
+
+## R-4 — AGC gain index: dB per step, and bit 27 (open, 2026-12-24)
+
+**Why it matters (P3 panorama):** with hardware AGC, every capture runs at
+whatever gain the AGC chose. A capture that catches a packet runs at a lower
+gain for its whole length, so levels from different LOs (and different
+moments) can't be compared. Without a gain index → dB mapping, the panorama
+and the live view can only show levels relative to the floor of the same
+capture. Spec open question 3 (manual gain) would solve the same problem the
+other way.
+
+**Questions:**
+1. How many dB is one gain-index step, and is the scale linear across the
+   range we see (26–81 at 2.4 GHz)? Is there a table in the PHY we can read?
+2. Spec §5 gives the gain index as bits 20–27. On the bench, rare samples have
+   values 171–209 (0xAB–0xD1). Their low 7 bits (43, 55, 71, 81) match the
+   gain of the neighbouring samples. Is bit 27 a flag (gain change in
+   progress?) rather than part of the index? The firmware masks the index to 7
+   bits for now.
+
+**Bench evidence so far** (one board, 20 MS/s, no controlled source):
+- Idle gain index is 80/81 at 2.4 GHz. During Wi-Fi traffic, whole 150 µs
+  captures sit at a single lower index (26, 34, 39, 41, 50, 58, 60 seen).
+- A measurement from power just before and after an index change gave
+  0.4–0.6 dB per index. It isn't trustworthy: most changes happen when a
+  packet starts or ends, so the input isn't constant across them.
+- At one LO, the noise floor at index 50–60 was 18–20 dB below the floor at
+  80. It isn't usable as a gain measure, because at low gain the floor can be
+  set by ADC noise rather than by front-end noise.
+
+## Implementer bench notes for the spec (2026-12-24): LO-tied spurs
+
+Not a request, recorded because it's chip behaviour the spec doesn't cover yet.
+Measured at 20 MS/s (mode 0) with `tcap` (tune, then capture at once).
+- **Integer-boundary spurs.** Let d = LO − nearest multiple of R, for
+  **R = 40 MHz** and also **R = 48 MHz**. A spur sits at baseband offset +d:
+  - 2.4 GHz, R = 40: about +24 dB over the floor for |d| ≤ 9. For |d| =
+    11–15 it shows aliased at d ∓ 20, fading 16 → 5 dB. At d = 0 it lands on
+    DC.
+  - R = 48 (for example LO 2300–2310, boundary 2304): about +14–17 dB.
+  - 5 GHz, R = 40: weaker, about +6–9 dB.
+- The "±10 MHz Nyquist spur" seen in P1/P2 is this spur for |d| = 10.
+- **5 GHz comb near DC:** LOs from 5322 to 5394 MHz (not 5318) show a comb of
+  tones within ±0.2–4.3 MHz of the LO, up to +27 dB, at the same offsets for
+  every LO in that range.
+- Retune (`phy_set_chanfreq` + §7 post-tune) takes 1.09–1.36 ms. On quiet
+  frequencies, level and gain are steady from the first captured sample.
+- The 20 MS/s noise floor is flat to about ±2 dB across ±9.5 MHz.

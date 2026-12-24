@@ -4,6 +4,89 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — P3: panorama sweep with LO-spur-aware stitching (in progress)
+
+**Bench facts first** (all at 20 MS/s, mode 0; details in
+`docs/spec-requests.md`, "LO-tied spurs", and R-4):
+- Retune takes 1.09–1.36 ms. On quiet frequencies the level and gain are
+  steady from the first sample, so no settle time is added beyond the
+  1024-sample skip.
+- The noise floor is flat to about ±2 dB across ±9.5 MHz.
+- **Spurs move with the LO.** They are integer-boundary spurs of a 40 MHz and
+  a 48 MHz reference, at offset d = LO − nearest multiple. They reach about
+  +24 dB at 2.4 GHz. The old "Nyquist spur" is the d = 10 case.
+- At 5 GHz, LOs from 5322 to 5394 MHz carry a comb within ±4.3 MHz of DC, up
+  to +27 dB.
+- The AGC gain index is 7 bits. Bit 27 reads as a flag: rare values 171–209
+  appear, and their low 7 bits match the neighbouring samples. Until it was
+  masked, it broke the idle-gain tracking. Spec request R-4 asks about this.
+- AGC makes levels from different LOs incomparable whenever a capture catches
+  a packet. There is no gain → dB table yet; R-4 asks for one.
+
+**Panorama** (`scanner.c`; the PAN button, or `pan <band> <avg>` on the
+console):
+- Bands: 2400–2500, 2200–2650, and 5150–5850 MHz.
+- Columns outside the receivable ranges (spec §7) are hatched, and no LO is
+  spent on them.
+- LOs sit every 8 MHz, from half a step below the band to half a step above.
+  Each column has up to 3 candidate LOs inside their flat ±9 MHz window and
+  outside the ±0.25 MHz DC guard.
+- Per candidate, the column keeps a leaky-minimum floor (it rises at most
+  0.2 dB per sweep). The floor is learned only from captures at that LO's idle
+  gain, which is the highest per-capture minimum gain index; floors reset when
+  that reference rises.
+- Each column shows the candidate with the lowest floor, with a 2 dB
+  hysteresis. A spur raises one LO's floor; a real signal raises all of them.
+  This needs no spur model, so it also handles the 5 GHz comb.
+- The display has a peak-hold trace (the HOLD button). Tapping a frequency
+  opens it in live mode.
+
+**Result, 2400–2500 MHz** (`pansel.py`, 25 s): 5 of 320 columns took a
+non-nearest LO, each at a predicted spur:
+- 2408 MHz (LO 2404, +26 dB);
+- 2432 MHz (LO 2436);
+- 2448 MHz (LO 2444).
+
+The stitched floor is flat to 4.6 dB (p95–p5), with the worst column 3.8 dB
+above the median. Before the gain-mask fix the same test picked 110 columns
+for the wrong reason (AGC).
+
+**Sweep rate, measured** (device log, 2 s windows, 2400–2500 MHz, 14 LOs):
+
+| avg | sweeps/s | per sweep: tune / capture / DSP / draw (ms) |
+|---|---|---|
+| 1 | 12.4 | 8.4 / 1.1 / 19 / 40 (13 LOs, before edge LOs) |
+| 2 | 11.1 | 8.4 / 1.5 / 30 / 40 (13 LOs) |
+| 4 | 8.3 | 9.2 / 2.3 / 56 / 41 (14 LOs) |
+| 8 | 6.2 | 8.5 / 3.5 / 96 / 40 (13 LOs) |
+
+The 2200–2650 band (57 LOs) runs at 2.9 sweeps/s at avg 4. The 5 GHz band
+(79 LOs) runs at 2.0 sweeps/s at avg 4 and 2.9 at avg 2. DSP takes about 1 ms
+per FFT block and dominates, followed by the 40 ms landscape redraw.
+
+**Known emitters** (60 averaged sweeps, `panavg.py`; AP list from the host's
+cached scan, BSSIDs not recorded):
+- **2.4 GHz:** activity covers 2412–2472 MHz, where the channel 1, 6, 7 and 11
+  APs are, plus Bluetooth. 2489–2500 MHz is at the floor. A 15 s peak hold
+  fills most of 2402–2488, which fits Bluetooth hopping.
+- **5 GHz:** activity covers 5180–5256 (the channel 44 AP, probably 80 MHz
+  wide) and 5730–5800 (channels 149/157). 5400–5700 (DFS, no APs) is at the
+  floor.
+- Remaining artifacts: two 5 GHz comb columns (5328, 5333 MHz) were still
+  showing in one 30-sweep run while floors converged. Some wide 5 GHz columns
+  (2.2 MHz) have only one candidate.
+
+**Not done:**
+- The gate wants known emitters in the right places. The AP channels are
+  consistent with what the sweep shows, but a controlled emitter (a phone
+  hotspot on a chosen channel) would be cleaner. That needs Will.
+- Gain compensation waits on R-4 or manual gain.
+- Next: the portrait UI. Will says most use will be portrait, with the USB
+  ports at the bottom; in the current landscape view the USB ports are on the
+  right edge.
+
+---
+
 ## 2026-12-24 — P2 gate met
 
 Will checked the device screen: the spectrum and waterfall look right and run
