@@ -93,12 +93,12 @@ static void fft64(void)
 // below 2^b the result stays below 2^(b + 9.5 - shifts) in magnitude; the
 // caller picks shifts so that is at most 2^15.5. Then every product
 // (|value| * 2^15) and every butterfly sum fits in int32.
-static IRAM_ATTR void fft32(int shifts)
+static IRAM_ATTR void fft32(int n, int shifts)
 {
     // Stages 0 and 1 together: twiddles are 1 and -j, so no multiplies.
     {
         const int sh0 = shifts > 0 ? 1 : 0, sh1 = shifts > 1 ? 1 : 0;
-        for (int i = 0; i < DSP_N; i += 4) {
+        for (int i = 0; i < n; i += 4) {
             int32_t *re = s_re + i, *im = s_im + i;
             // stage 0: (0,1) and (2,3)
             const int32_t a0r = (re[0] + re[1] + sh0) >> sh0, a0i = (im[0] + im[1] + sh0) >> sh0;
@@ -113,11 +113,12 @@ static IRAM_ATTR void fft32(int shifts)
         }
     }
     int stage = 2;
-    for (int len = 8, step = DSP_N / 8; len <= DSP_N; len <<= 1, step >>= 1, stage++) {
+    // twiddle tables are for DSP_N points: a len-point stage steps DSP_N/len
+    for (int len = 8, step = DSP_N / 8; len <= n; len <<= 1, step >>= 1, stage++) {
         const int half = len >> 1;
         const int sh = stage < shifts ? 1 : 0;
         const int32_t rnd = sh;   // +1 then >> 1 rounds half up
-        for (int i = 0; i < DSP_N; i += len) {
+        for (int i = 0; i < n; i += len) {
             for (int j = 0; j < half; j++) {
                 const int32_t c = s_cos[j * step], s = s_sin[j * step];
                 const int a = i + j, b = a + half;
@@ -156,9 +157,17 @@ static int16_t db10(uint64_t x)
     return (int16_t)((l2q8 * 30103) / 256000);         // 10*log10(x) * 10 = log2(x) * 30.103
 }
 
-IRAM_ATTR int dsp_spectrum(const uint32_t *w, uint32_t count, int16_t *out)
+int dsp_spectrum(const uint32_t *w, uint32_t count, int16_t *out)
 {
-    if (count < DSP_SKIP + DSP_N) return 0;
+    return dsp_spectrum_n(w, count, out, LOG2N);
+}
+
+IRAM_ATTR int dsp_spectrum_n(const uint32_t *w, uint32_t count, int16_t *out, int log2n)
+{
+    if (log2n < 3 || log2n > LOG2N) return 0;
+    const int N = 1 << log2n, wstep = DSP_N >> log2n, rsh = LOG2N - log2n;
+    const bool ref = s_use_ref && log2n == LOG2N;
+    if (count < DSP_SKIP + (uint32_t)N) return 0;
     uint32_t c0 = esp_cpu_get_cycle_count(), c1;
     for (int i = 0; i < 5; i++) s_prof[i] = 0;
     uint32_t gmin = 0x7f, gmax = 0;
@@ -168,7 +177,7 @@ IRAM_ATTR int dsp_spectrum(const uint32_t *w, uint32_t count, int16_t *out)
     const int32_t mi = sx10(w[0]), mq = sx10(w[0] >> 10);
     // DC blocker in Q4 so the slow pole keeps its precision.
     int32_t xi1 = 0, xq1 = 0, yi = 0, yq = 0;
-    memset(s_acc, 0, DSP_N * sizeof s_acc[0]);
+    memset(s_acc, 0, N * sizeof s_acc[0]);
     int blocks = 0;
     uint32_t n = 0;
     for (; n < DSP_SKIP; n++) {
@@ -176,9 +185,9 @@ IRAM_ATTR int dsp_spectrum(const uint32_t *w, uint32_t count, int16_t *out)
         yi = xi - xi1 + yi - (yi >> DCB_SHIFT); xi1 = xi;
         yq = xq - xq1 + yq - (yq >> DCB_SHIFT); xq1 = xq;
     }
-    while (n + DSP_N <= count) {
+    while (n + N <= count) {
         uint32_t peak = 0;
-        for (int k = 0; k < DSP_N; k++, n++) {
+        for (int k = 0; k < N; k++, n++) {
             const int32_t xi = (sx10(w[n]) - mi) << 4, xq = (sx10(w[n] >> 10) - mq) << 4;
             yi = xi - xi1 + yi - (yi >> DCB_SHIFT); xi1 = xi;
             yq = xq - xq1 + yq - (yq >> DCB_SHIFT); xq1 = xq;
@@ -188,34 +197,37 @@ IRAM_ATTR int dsp_spectrum(const uint32_t *w, uint32_t count, int16_t *out)
             const uint32_t g = (w[n] >> 20) & 0x7f;
             if (g < gmin) gmin = g;
             if (g > gmax) gmax = g;
-            const int r = s_rev[k];
-            const int32_t vr = (yi * s_win[k]) >> 15, vi = (yq * s_win[k]) >> 15;
+            // the DSP_N tables serve smaller N: Hann(N)[k] = Hann(DSP_N)[k * DSP_N / N],
+            // and the N-point bit reversal of k < N is the DSP_N one shifted down
+            const int r = s_rev[k] >> rsh;
+            const int32_t wk = s_win[k * wstep];
+            const int32_t vr = (yi * wk) >> 15, vi = (yq * wk) >> 15;
             s_re[r] = vr;
             s_im[r] = vi;
             peak |= (uint32_t)(vr < 0 ? -vr : vr) | (uint32_t)(vi < 0 ? -vi : vi);
         }
         c1 = esp_cpu_get_cycle_count(); s_prof[1] += c1 - c0; c0 = c1;
-        if (s_use_ref) {
+        if (ref) {
             fft64();
             for (int k = 0; k < DSP_N; k++) {
                 s_acc[k] += (uint64_t)((int64_t)s_re[k] * s_re[k]) + (uint64_t)((int64_t)s_im[k] * s_im[k]);
             }
         } else {
-            // components < 2^bits; growth over 9 stages is at most 2^9.5
+            // components < 2^bits; growth over log2n stages is at most 2^(log2n + 0.5)
             const int bits = peak ? 32 - __builtin_clz(peak) : 0;
-            int shifts = bits + 9 - 15;
+            int shifts = bits + log2n - 15;
             if (shifts < 0) shifts = 0;
-            if (shifts > 9) {
+            if (shifts > log2n) {
                 // more than the stages can absorb (not reachable with 10-bit
                 // samples, kept for safety): pre-scale the input
-                const int pre = shifts - 9;
-                for (int k = 0; k < DSP_N; k++) { s_re[k] >>= pre; s_im[k] >>= pre; }
-                shifts = 9;
+                const int pre = shifts - log2n;
+                for (int k = 0; k < N; k++) { s_re[k] >>= pre; s_im[k] >>= pre; }
+                shifts = log2n;
             }
-            const int up = 2 * (bits + 9 - 15 > 0 ? bits + 9 - 15 : 0);   // power scale back
-            fft32(shifts);
+            const int up = 2 * (bits + log2n - 15 > 0 ? bits + log2n - 15 : 0);   // power scale back
+            fft32(N, shifts);
             c1 = esp_cpu_get_cycle_count(); s_prof[2] += c1 - c0; c0 = c1;
-            for (int k = 0; k < DSP_N; k++) {
+            for (int k = 0; k < N; k++) {
                 const uint32_t ar = (uint32_t)(s_re[k] < 0 ? -s_re[k] : s_re[k]);
                 const uint32_t ai = (uint32_t)(s_im[k] < 0 ? -s_im[k] : s_im[k]);
                 const uint64_t p = (uint64_t)(ar * ar) + (ai * ai);   // each < 2^31.0, unsigned
@@ -229,8 +241,11 @@ IRAM_ATTR int dsp_spectrum(const uint32_t *w, uint32_t count, int16_t *out)
     s_gmax = (uint8_t)gmax;
     // dB of the mean = dB of the sum - dB of the block count (no 64-bit divide)
     const int16_t dbn = db10((uint64_t)blocks);
-    for (int k = 0; k < DSP_N; k++) {
-        out[k] = (int16_t)(db10(s_acc[(k + DSP_N / 2) & (DSP_N - 1)]) - dbn);
+    // Unnormalised FFT: white noise gives N * sigma^2 per bin. Scale a smaller
+    // N up by DSP_N / N so its noise floor reads where dsp_spectrum's does.
+    const int16_t dbw = db10((uint64_t)wstep);
+    for (int k = 0; k < N; k++) {
+        out[k] = (int16_t)(db10(s_acc[(k + N / 2) & (N - 1)]) - dbn + dbw);
     }
     c1 = esp_cpu_get_cycle_count(); s_prof[4] += c1 - c0;
     return blocks;

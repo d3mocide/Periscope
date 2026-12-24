@@ -4,6 +4,73 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-25 — Faster wide-band panorama (smaller FFT per band)
+
+**Why:** Will found 2.4W and 5G "slow as all heck" (4.9 and 3.3 sweeps/s at
+avg 4).
+
+**Where the time went** (5G, avg 4, per sweep of 79 LOs):
+
+| Stage | Time |
+|---|---|
+| DSP | 181 ms |
+| Tuning | 62 ms (0.79 ms per LO) |
+| Capture | 13 ms |
+| Draw | 15 ms |
+
+A panorama column is 0.42 MHz (2.4), 1.9 MHz (2.4W) or 2.9 MHz (5G) wide,
+but the 512-point FFT gives 39 kHz bins: 50–75 bins per column, of which the
+column keeps only the maximum.
+
+**Change:**
+- `dsp_spectrum_n(..., log2n)` runs any size from 8 to 512 points from the
+  same tables. The window and bit reversal are subsampled; the twiddle step
+  is DSP_N/len.
+- Levels are scaled by DSP_N/N, so the noise per bin reads as it does at 512
+  points.
+- The panorama picks the smallest FFT that gives at least 4 bins per column:
+  256 points for 2.4, 64 for 2.4W, 32 for 5G.
+- Each averaging step keeps 256 samples (×1, ×4 and ×8 blocks).
+- The live view and Find still use 512 points. The `dsptest` A/B against the
+  reference is unchanged (floors equal, max difference 0.7 dB).
+- New `panfft <0|5-9>` console command forces the size for bench A/B.
+
+**Profile** (512 points, cycles per sample): input 49, FFT 151, accumulate
+33. The 1024-sample DC-blocker skip costs 33k cycles per capture; output is
+77 cycles per bin.
+
+**Result (sweeps/s):**
+
+| Band | avg 1 before | avg 1 after | avg 4 before | avg 4 after |
+|---|---|---|---|---|
+| 2.4 | — | — | 16.5 | 23.1 |
+| 2.4W | 8.2 | 11.1 | 4.9 | 8.1 |
+| 5G | 6.1 | 8.3 | 3.3 | 5.8 |
+
+At avg 1, tuning is now about half of each sweep (5G: 62 of 120 ms). It is a
+fixed cost per LO, so the next lever would be fewer LOs, which costs
+spur-avoidance candidates.
+
+**Floor check** (selected learned floors, p95 − p5, after 20 s):
+
+| Band | Spread |
+|---|---|
+| 2.4 | 5.1 dB (was 4.6 at 512 points) |
+| 2.4W | 6.4 dB |
+| 5G | 7.7–8.8 dB automatic, 8.2–8.3 dB at 512 points |
+
+5G was alternated 512/auto/512/auto in the same session. Both sizes show the
+same raised floors at 5262–5320 MHz (+5 to +6 dB), so that is in the room or
+in the receiver, not an artefact of the smaller FFT. Columns read about
+4.6 dB lower in absolute terms (maximum of 5 bins rather than 75). The
+display is relative to the measured floor, so this doesn't show.
+
+**Trade-off:** a narrowband (CW) signal reads 10·log10(512/N) lower against
+the noise: 9 dB at 2.4W, 12 dB at 5G. Wide signals (Wi-Fi, video) read the
+same. Live mode keeps the full resolution for narrow ones.
+
+---
+
 ## 2026-12-25 — Heap monitor; overnight soak
 
 - The board ran 5 h 57 min overnight in live mode (20 MS/s, avg 8) with no

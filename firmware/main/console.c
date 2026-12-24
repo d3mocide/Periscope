@@ -153,6 +153,10 @@ static void cmd(char *line)
         // panorama by table index: pan <band 0-2> <avg 0-3>
         bool ok = scanner_pan(atoi(argv[1]), atoi(argv[2]));
         printf(ok ? "@OK pan\n" : "@ERR pan <band 0-2> <avg 0-3>\n");
+    } else if (!strcmp(argv[0], "panfft") && argc == 2) {
+        const int l = atoi(argv[1]);
+        if (l == 0 || (l >= 5 && l <= 9)) { scanner_pan_fft(l); printf("@OK panfft\n"); }
+        else printf("@ERR panfft <0 | 5-9>\n");
     } else if (!strcmp(argv[0], "find") && argc == 2) {
         // P4 find on one frequency: find <khz>
         bool ok = scanner_find(strtol(argv[1], NULL, 0));

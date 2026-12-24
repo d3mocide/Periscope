@@ -18,6 +18,11 @@ static inline uint32_t dsp_samples_for(int blocks) { return DSP_SKIP + (uint32_t
 // Spectrum in tenths of a dB (arbitrary reference), FFT-shifted: out[0] is
 // -fs/2, out[DSP_N/2] is the LO. Returns the number of blocks averaged.
 int dsp_spectrum(const uint32_t *words, uint32_t count, int16_t *out_db10);
+// The same with a 2^log2n-point FFT (3 <= log2n <= 9): wider bins for less
+// work. out[0..N-1], FFT-shifted like dsp_spectrum, noise levels scaled
+// so floors match dsp_spectrum's.
+int dsp_spectrum_n(const uint32_t *words, uint32_t count, int16_t *out_db10, int log2n);
+static inline uint32_t dsp_samples_for_n(int blocks, int log2n) { return DSP_SKIP + ((uint32_t)blocks << log2n); }
 // Median of the bins inside the analog passband (central 70 %, DC excluded),
 // in tenths of a dB: the in-band noise floor (spec section 13).
 int16_t dsp_noise_floor(const int16_t *db10);

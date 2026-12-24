@@ -430,6 +430,17 @@ static int32_t *s_plan_lo;                  // PAN_MAX_LO LO frequencies, kHz
 static int16_t *s_plan_c0, *s_plan_c1;      // per LO: first and last column it serves
 static uint8_t *s_plan_idle;                // per LO: highest per-capture minimum AGC gain index (idle gain)
 static int s_plan_n;
+// FFT size per band (P3 speed-up): a column is 0.4-2.9 MHz wide, so the
+// 39 kHz bins of a 512-point FFT were mostly wasted work. The plan picks the
+// smallest FFT that still gives 4 or more bins per column.
+static int s_pan_log2n = 9;
+static int s_pan_blocks_mul = 1;            // blocks per averaging step, so each step keeps 256 samples
+static int s_pan_force_log2n;               // bench override from the console (0 = automatic)
+
+void scanner_pan_fft(int log2n)
+{
+    s_pan_force_log2n = log2n;
+}
 
 static void build_plan(void)
 {
@@ -440,6 +451,12 @@ static void build_plan(void)
     for (int32_t lo = f0 - PAN_STEP_KHZ / 2; lo <= f1 + PAN_STEP_KHZ / 2 && n < PAN_MAX_LO; lo += PAN_STEP_KHZ) {
         los[n++] = lo;
     }
+    s_pan_log2n = 5;
+    const int32_t colw = span / DISPLAY_W;
+    while (s_pan_log2n < 9 && (PAN_FS_KHZ >> s_pan_log2n) * 4 > colw) s_pan_log2n++;
+    if (s_pan_force_log2n) s_pan_log2n = s_pan_force_log2n;
+    s_pan_blocks_mul = (1 << s_pan_log2n) >= 256 ? 1 : 256 >> s_pan_log2n;
+    const int N = 1 << s_pan_log2n;
     bool used[PAN_MAX_LO] = { 0 };
     for (int c = 0; c < DISPLAY_W; c++) {
         pan_col_t *p = &s_plan[c];
@@ -474,10 +491,10 @@ static void build_plan(void)
             dist[j] = d;
             p->lo[j] = (uint8_t)i;
             // bins whose centres fall in [d0, d1): bin k sits at (k - N/2) * fs / N
-            int k0 = DSP_N / 2 + ceil_div(d0 * DSP_N, PAN_FS_KHZ);
-            int k1 = DSP_N / 2 + ceil_div(d1 * DSP_N, PAN_FS_KHZ);
+            int k0 = N / 2 + ceil_div(d0 * N, PAN_FS_KHZ);
+            int k1 = N / 2 + ceil_div(d1 * N, PAN_FS_KHZ);
             if (k0 < 0) k0 = 0;
-            if (k1 > DSP_N) k1 = DSP_N;
+            if (k1 > N) k1 = N;
             if (k1 <= k0) k1 = k0 + 1;
             p->k0[j] = (uint16_t)k0;
             p->k1[j] = (uint16_t)k1;
@@ -511,14 +528,15 @@ static void build_plan(void)
             if (c > s_plan_c1[i]) s_plan_c1[i] = (int16_t)c;
         }
     }
-    ESP_LOGI(TAG, "plan %s: %d LOs %ld..%ld MHz, %d columns with a single candidate", b->name, s_plan_n,
-             (long)(s_plan_n ? s_plan_lo[0] / 1000 : 0), (long)(s_plan_n ? s_plan_lo[s_plan_n - 1] / 1000 : 0), single);
+    ESP_LOGI(TAG, "plan %s: %d LOs %ld..%ld MHz, %d columns with a single candidate, %d-point FFT x%d blocks",
+             b->name, s_plan_n,
+             (long)(s_plan_n ? s_plan_lo[0] / 1000 : 0), (long)(s_plan_n ? s_plan_lo[s_plan_n - 1] / 1000 : 0), single, N, s_pan_blocks_mul);
 }
 
 // One sweep across the band.
 static void pan_sweep(pan_times_t *pt)
 {
-    const uint32_t count = dsp_samples_for(PAN_AVGS[st.pavg]);
+    const uint32_t count = dsp_samples_for_n(PAN_AVGS[st.pavg] * s_pan_blocks_mul, s_pan_log2n);
     for (int i = 0; i < s_plan_n; i++) {
         const int32_t lo = s_plan_lo[i];
         const uint32_t *words;
@@ -529,7 +547,7 @@ static void pan_sweep(pan_times_t *pt)
         const int64_t t1 = esp_timer_get_time();
         if (err == ESP_OK) err = capture_snapshot_fast(PAN_DIV, count, &words, &info);
         const int64_t t2 = esp_timer_get_time();
-        const int blocks = err == ESP_OK ? dsp_spectrum(words, count, s_db) : 0;
+        const int blocks = err == ESP_OK ? dsp_spectrum_n(words, count, s_db, s_pan_log2n) : 0;
         capture_unlock();
         const int64_t t3 = esp_timer_get_time();
         pt->tune += t1 - t0; pt->cap += t2 - t1; pt->dsp += t3 - t2;

@@ -19,6 +19,10 @@ bool scanner_pan(int band_idx, int avg_idx);
 // false outside 2200-5900 MHz.
 bool scanner_find(int32_t khz);
 
+// Bench: forces the panorama FFT size (2^log2n points, 5-9; 0 = automatic).
+// Applies from the next plan (pan command or band change).
+void scanner_pan_fft(int log2n);
+
 // Host bench: prints the panorama columns and peak hold (@PAN/@COL/@HOLD).
 void scanner_dump(void);
 // Clears the peak-hold trace.
