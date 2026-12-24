@@ -94,8 +94,16 @@ The radio side for both boards is
       ST7796, no inversion (1 inverted every colour), BGR, X mirrored.
     - Display MISO (12): the ID read returned the ST7796 ID.
     - SD mounted, with a write and read-back.
-  - **3.5", not checked yet:** touch (not calibrated yet), LED and speaker
-    (not watched), BOOT and battery.
+  - **3.5", touch:** on the display bus with CS 33. Calibration completed
+    and the 320x480 layout hits its buttons.
+  - **3.5", not checked yet:** LED and speaker (not watched), the IRQ pin,
+    BOOT and battery.
+  - **Panel clock:** the ESP32 only offers 80, 40 or 26.7 MHz here.
+    - 3.5" at 80 MHz is clean: Live 16.5 -> 20.9 fps, draw 54 -> 40 ms.
+    - 2.8" at 80 MHz showed artefacts, so it stays at 40.
+  - **3.5" with the 320x480 layout:** Live 20.9 fps at 40 MS/s (draw 40 ms
+    per frame, now mostly rendering), Panorama 2.4 11.7 sweeps/s (before the
+    clock change), Find 25 fps.
   - Free internal RAM after Wi-Fi, display, SD, DSP and console init
     (open question 6): **2.8" 224,992 B** (largest block 73,728 B);
     **3.5" 221,228 B**. The capture window is reserved out of this.

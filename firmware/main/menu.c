@@ -23,6 +23,16 @@ static int32_t s_find_khz;
 static int64_t s_tick;
 
 // ---- Shared geometry helpers (single source of truth for drawing & touch hit-testing) ----
+// Portrait rects are drawn for 240 x 320; a larger portrait panel (the 3.5"
+// 320 x 480) scales them to fit. Text keeps its size, so cards just get roomier.
+static ui_rect_t fit(ui_rect_t r)
+{
+    if (display_landscape() || (DISPLAY_W == 240 && DISPLAY_H == 320)) return r;
+    const int x0 = r.x * DISPLAY_W / 240, x1 = (r.x + r.w) * DISPLAY_W / 240;
+    const int y0 = r.y * DISPLAY_H / 320, y1 = (r.y + r.h) * DISPLAY_H / 320;
+    return (ui_rect_t){ (int16_t)x0, (int16_t)y0, (int16_t)(x1 - x0), (int16_t)(y1 - y0) };
+}
+
 static ui_rect_t home_tile_rect(int i)
 {
     if (display_landscape()) {
@@ -38,11 +48,11 @@ static ui_rect_t home_tile_rect(int i)
     }
     // Portrait 240 x 320: 3 equal horizontal RF instruments + slim utility dock
     switch (i) {
-    case 0: return (ui_rect_t){   8,  62, 224,  64 };   // 01 LIVE
-    case 1: return (ui_rect_t){   8, 132, 224,  64 };   // 02 PANORAMA
-    case 2: return (ui_rect_t){   8, 202, 224,  64 };   // 03 FIND
-    case 3: return (ui_rect_t){   8, 274, 109,  38 };   // SETTINGS
-    case 4: return (ui_rect_t){ 123, 274, 109,  38 };   // SYSTEM
+    case 0: return fit((ui_rect_t){   8,  62, 224,  64 });   // 01 LIVE
+    case 1: return fit((ui_rect_t){   8, 132, 224,  64 });   // 02 PANORAMA
+    case 2: return fit((ui_rect_t){   8, 202, 224,  64 });   // 03 FIND
+    case 3: return fit((ui_rect_t){   8, 274, 109,  38 });   // SETTINGS
+    case 4: return fit((ui_rect_t){ 123, 274, 109,  38 });   // SYSTEM
     default: return (ui_rect_t){ 0, 0, 0, 0 };
     }
 }
@@ -58,13 +68,13 @@ static ui_rect_t set_row_rect(int i)
         return (ui_rect_t){ (int16_t)(8 + col * 156), (int16_t)(80 + row * 41), 148, 37 };
     }
     // Portrait: 7 crisp rows (30 px tall, 34 px pitch)
-    return (ui_rect_t){ 8, (int16_t)(40 + i * 34), 224, 30 };
+    return fit((ui_rect_t){ 8, (int16_t)(40 + i * 34), 224, 30 });
 }
 
 static ui_rect_t back_rect(void)
 {
     if (display_landscape()) return (ui_rect_t){ 8, 206, 304, 28 };
-    return (ui_rect_t){ 8, 282, 224, 32 };
+    return fit((ui_rect_t){ 8, 282, 224, 32 });
 }
 
 static bool hit(ui_rect_t r, int x, int y)
@@ -200,14 +210,14 @@ static void draw_home_cb(obs_canvas_t *c, void *ctx)
         obs_text(c, tx, 7, "PERISCOPE", OBS_FONT_TITLE, OBS_PAPER, 150, OBS_ALIGN_LEFT);
         obs_micro(c, tx + 1, 26, "RF SPECTRUM SCANNER", OBS_SLATE, OBS_ALIGN_LEFT);
         obs_vline(c, DISPLAY_W - 96, 8, hh - 8, OBS_BORDER);
-        obs_micro(c, DISPLAY_W - 10, 10, "2.4 / 5.8 GHZ", OBS_GREEN, OBS_ALIGN_RIGHT);
+        obs_micro(c, DISPLAY_W - 10, 10, CHIP_HAS_5G ? "2.4 / 5.8 GHZ" : "2.4 GHZ", OBS_GREEN, OBS_ALIGN_RIGHT);
         obs_micro(c, DISPLAY_W - 10, 23, "80 MHZ", OBS_SLATE, OBS_ALIGN_RIGHT);
     } else {
         obs_text(c, tx, 10, "PERISCOPE", OBS_FONT_HERO, OBS_PAPER, 128, OBS_ALIGN_LEFT);
         obs_micro(c, tx + 1, 36, "RF SPECTRUM SCANNER", OBS_SLATE, OBS_ALIGN_LEFT);
         obs_vline(c, DISPLAY_W - 62, 10, hh - 10, OBS_BORDER);
         obs_micro(c, DISPLAY_W - 9, 12, "2.4 GHZ", OBS_GREEN, OBS_ALIGN_RIGHT);
-        obs_micro(c, DISPLAY_W - 9, 24, "5.8 GHZ", OBS_YELLOW, OBS_ALIGN_RIGHT);
+        obs_micro(c, DISPLAY_W - 9, 24, CHIP_HAS_5G ? "5.8 GHZ" : "LITE", OBS_YELLOW, OBS_ALIGN_RIGHT);
         obs_micro(c, DISPLAY_W - 9, 36, "80 MHZ", OBS_SLATE, OBS_ALIGN_RIGHT);
     }
 
@@ -327,7 +337,7 @@ static void draw_set_row_cb(obs_canvas_t *c, void *ctx)
 static ui_rect_t about_live_rect(void)
 {
     if (display_landscape()) return (ui_rect_t){ 8, 128, 304, 72 };
-    return (ui_rect_t){ 8, 154, 224, 116 };
+    return fit((ui_rect_t){ 8, 154, 224, 116 });
 }
 
 static void draw_about_live_into(obs_canvas_t *c)
@@ -400,9 +410,9 @@ static void draw_about_cb(obs_canvas_t *c, void *ctx)
     const bool land = display_landscape();
     const esp_app_desc_t *d = esp_app_get_description();
     obs_fill(c, 0, 0, DISPLAY_W, DISPLAY_H, OBS_VOID_INK);
-    draw_sub_header(c, "05", "SYSTEM // INFO", "C5", OBS_BADGE_LIVE);
+    draw_sub_header(c, "05", "SYSTEM // INFO", CHIP_HAS_5G ? "C5" : "LITE", OBS_BADGE_LIVE);
 
-    const ui_rect_t doc = land ? (ui_rect_t){ 8, 42, 304, 80 } : (ui_rect_t){ 8, 42, 224, 104 };
+    const ui_rect_t doc = land ? (ui_rect_t){ 8, 42, 304, 80 } : fit((ui_rect_t){ 8, 42, 224, 104 });
     obs_card(c, doc.x, doc.y, doc.w, doc.h, OBS_PANEL_DARK, OBS_BORDER, 0);
 
     char line[64];
@@ -410,7 +420,8 @@ static void draw_about_cb(obs_canvas_t *c, void *ctx)
     obs_text(c, doc.x + 12, doc.y + 10, line, OBS_FONT_HEAD, OBS_PAPER, doc.w - 24, OBS_ALIGN_LEFT);
     snprintf(line, sizeof line, "BUILT   %.11s %.8s", d->date, d->time);
     obs_micro(c, doc.x + 12, doc.y + 28, line, OBS_SLATE, OBS_ALIGN_LEFT);
-    obs_micro(c, doc.x + 12, doc.y + 42, "BOARD   ESP32-C5 / ST7789 240X320", OBS_PAPER, OBS_ALIGN_LEFT);
+    snprintf(line, sizeof line, "BOARD   %s / %s %dX%d", CHIP_NAME, BOARD_LCD_NAME, PANEL_W, PANEL_H);
+    obs_micro(c, doc.x + 12, doc.y + 42, line, OBS_PAPER, OBS_ALIGN_LEFT);
     obs_micro(c, doc.x + 12, doc.y + 56, "BANDS   " CHIP_BANDS_TEXT, OBS_PAPER, OBS_ALIGN_LEFT);
     if (!land) {
         obs_micro(c, doc.x + 12, doc.y + 70, "CAPTURE DIRECT I/Q UP TO 80 MS/S", OBS_SLATE, OBS_ALIGN_LEFT);

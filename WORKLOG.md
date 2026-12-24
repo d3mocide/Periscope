@@ -4,6 +4,24 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Lite step 3: 320x480 layout for the 3.5"
+
+**What:**
+- `ui.c` has a third layout, TALL (320x480 portrait), picked when the panel
+  is 320 wide. The spectrum is 180 px, the waterfall 174 px, and the deck
+  two rows of four 80x38 buttons.
+- The menu, settings and system screens scale their 240x320 portrait
+  rects to the panel (`fit()` in `menu.c`). Text stays the same size.
+- The system screen shows the chip, panel and size from the board layer.
+  The home masthead drops "5.8 GHZ" on chips without 5 GHz.
+- The panel clock is set per board: 80 MHz on the 3.5" (clean), 40 MHz on
+  the 2.8" (80 showed artefacts).
+
+**Bench:** Will calibrated the 3.5" touch, and the layout "looks good".
+Live runs at 20.9 fps. Rendering is now most of the 40 ms frame.
+
+---
+
 ## 2026-12-24 — Lite step 1b/2: ESP32 capture, Lite drivers, both Lite boards running
 
 **Why:** this follows the spec author's step order: the stock 2.8" first

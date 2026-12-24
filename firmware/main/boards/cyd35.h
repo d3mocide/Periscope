@@ -13,6 +13,7 @@
 #define BOARD_PANEL_W       320
 #define BOARD_PANEL_H       480
 #define BOARD_LCD_NAME      "ST7796"
+#define BOARD_LCD_PCLK_HZ   (80 * 1000 * 1000)   // bench 2026-12-24: clean (Live 16.5 -> 21 fps)
 #define BOARD_LCD_INVERT    0            // bench 2026-12-24: 1 inverted every colour
 #define BOARD_LCD_BGR       1            // check once inversion is right
 #define BOARD_LCD_MIRROR_X  1            // bench 2026-12-24: unmirrored, the picture was mirrored
@@ -32,7 +33,7 @@
 #define PIN_LCD_BL          GPIO_NUM_27  // bench 2026-12-24, high = on
 #define PIN_LCD_BL_ON       1
 #define PIN_SPI_HOST        PIN_LCD_HOST // the touch device sits on this bus
-#define PIN_TOUCH_CS        GPIO_NUM_33  // UNVERIFIED
+#define PIN_TOUCH_CS        GPIO_NUM_33  // bench 2026-12-24 (calibrated)
 #define PIN_TOUCH_IRQ       GPIO_NUM_36  // UNVERIFIED (input only), low = touched
 
 // microSD on VSPI.

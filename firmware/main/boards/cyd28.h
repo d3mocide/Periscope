@@ -14,6 +14,7 @@
 #define BOARD_PANEL_W       240
 #define BOARD_PANEL_H       320
 #define BOARD_LCD_NAME      "ILI9341"    // vendor page: ILI9341V; the ID read returns zeros here
+#define BOARD_LCD_PCLK_HZ   (40 * 1000 * 1000)   // bench 2026-12-24: 80 MHz showed artefacts
 #define BOARD_LCD_INVERT    0            // bench 2026-12-24: colours right
 #define BOARD_LCD_BGR       1            // bench 2026-12-24: colours right
 #define BOARD_LCD_MIRROR_X  1            // bench 2026-12-24: unmirrored, the picture was mirrored

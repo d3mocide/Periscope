@@ -23,7 +23,7 @@ static const char *TAG = "display";
 // Panel settings. Colour order and inversion are bench-tuned; see WORKLOG.md.
 // Landscape (P0-P3) was swap-XY + mirror-X. Portrait is the panel's native
 // address order (variant 0) or the same mirrored in both axes (variant 1).
-#define LCD_PCLK_HZ     (40 * 1000 * 1000)
+#define LCD_PCLK_HZ     BOARD_LCD_PCLK_HZ
 #define LCD_INVERT      BOARD_LCD_INVERT
 #define LCD_BGR         BOARD_LCD_BGR
 #define LCD_ROWS        PANEL_H // frame memory rows in portrait

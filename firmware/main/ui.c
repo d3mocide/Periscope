@@ -6,7 +6,7 @@
 #include "obs_gfx.h"
 #include "obs_theme.h"
 
-// Portrait (240 x 320):
+// Portrait (240 x 320, the 2.8" panels):
 //   header    0..29  (30 px)
 //   spectrum 30..117 (88 px)
 //   axis    118..131 (14 px)
@@ -53,9 +53,35 @@ static const ui_layout_t LANDSCAPE = {
     },
 };
 
+// Tall portrait (320 x 480, the 3.5" ST7796; no landscape on Lite):
+//   header    0..33  (34 px)
+//   spectrum 34..213 (180 px)
+//   axis    214..229 (16 px)
+//   wf      230..403 (174 px, hardware vertical scroll)
+//   deck    404..479 (76 px: two rows of four 80 x 38 buttons)
+static const ui_layout_t TALL = {
+    .plot_w = 320,
+    .header = { 0, 0, 320, 34 },
+    .spec   = { 0, 34, 320, 180 },
+    .axis   = { 0, 214, 320, 16 },
+    .wf     = { 0, 230, 320, 174 },
+    .deck   = { 0, 404, 320, 76 },
+    .btn = {
+        [UI_LEFT]  = {   0, 442, 80, 38 },
+        [UI_MINUS] = {  80, 442, 80, 38 },
+        [UI_PLUS]  = { 160, 442, 80, 38 },
+        [UI_RIGHT] = { 240, 442, 80, 38 },
+        [UI_OPT1]  = {   0, 404, 80, 38 },
+        [UI_OPT2]  = {  80, 404, 80, 38 },
+        [UI_OPT3]  = { 160, 404, 80, 38 },
+        [UI_MENU]  = { 240, 404, 80, 38 },
+    },
+};
+
 const ui_layout_t *ui(void)
 {
-    return display_landscape() ? &LANDSCAPE : &PORTRAIT;
+    if (display_landscape()) return &LANDSCAPE;
+    return PANEL_W >= 320 ? &TALL : &PORTRAIT;
 }
 
 static bool in_rect(const ui_rect_t *r, int x, int y)

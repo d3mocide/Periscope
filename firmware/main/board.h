@@ -30,6 +30,9 @@
 #ifndef BOARD_LCD_INVERT
 #define BOARD_LCD_INVERT 0
 #endif
+#ifndef BOARD_LCD_PCLK_HZ
+#define BOARD_LCD_PCLK_HZ (40 * 1000 * 1000)
+#endif
 #ifndef BOARD_LCD_MIRROR_X
 #define BOARD_LCD_MIRROR_X 0
 #endif
