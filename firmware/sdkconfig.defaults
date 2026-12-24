@@ -1,0 +1,13 @@
+# Periscope P0 bring-up defaults. Target: esp32c5 (set with `idf.py set-target esp32c5`).
+
+# NM-CYD-C5: ESP32-C5-WROOM-1, 16 MB flash, 8 MB PSRAM
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_USE_MALLOC=y
+
+# FAT on SD: long file names on the heap, not in .bss
+CONFIG_FATFS_LFN_HEAP=y
+
+# Keep statics small from day one (bank-1 limit, see components/bank1_guard)
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y

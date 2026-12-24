@@ -1,0 +1,28 @@
+// NM-CYD-C5 pin map, copied from docs/hardware/nm-cyd-c5.md.
+// That file is the authority. A pin is trusted only once the table there
+// carries a bench tag for it. Status here mirrors the table.
+#pragma once
+
+#include "driver/gpio.h"
+#include "driver/spi_master.h"
+
+// Shared SPI bus (display + touch + SD). SPI2 is the only general-purpose
+// SPI host on the ESP32-C5.
+#define PIN_SPI_HOST        SPI2_HOST
+#define PIN_SPI_SCK         GPIO_NUM_6   // UNVERIFIED (strapping pin)
+#define PIN_SPI_MOSI        GPIO_NUM_7   // UNVERIFIED (strapping pin)
+#define PIN_SPI_MISO        GPIO_NUM_2   // UNVERIFIED
+
+// ST7789 display. Reset is tied to board reset (no GPIO).
+#define PIN_LCD_CS          GPIO_NUM_23  // UNVERIFIED
+#define PIN_LCD_DC          GPIO_NUM_24  // UNVERIFIED
+#define PIN_LCD_BL          GPIO_NUM_25  // UNVERIFIED (strapping pin)
+
+// XPT2046 touch, IRQ not connected: polled.
+#define PIN_TOUCH_CS        GPIO_NUM_1   // UNVERIFIED
+
+// microSD
+#define PIN_SD_CS           GPIO_NUM_10  // UNVERIFIED
+
+// BOOT button
+#define PIN_BOOT_BTN        GPIO_NUM_0   // UNVERIFIED
