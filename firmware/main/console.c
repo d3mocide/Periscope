@@ -151,6 +151,10 @@ static void cmd(char *line)
         // panorama by table index: pan <band 0-2> <avg 0-3>
         bool ok = scanner_pan(atoi(argv[1]), atoi(argv[2]));
         printf(ok ? "@OK pan\n" : "@ERR pan <band 0-2> <avg 0-3>\n");
+    } else if (!strcmp(argv[0], "find") && argc == 2) {
+        // P4 find on one frequency: find <khz>
+        bool ok = scanner_find(strtol(argv[1], NULL, 0));
+        printf(ok ? "@OK find\n" : "@ERR find <khz 2200000-5900000>\n");
     } else if (!strcmp(argv[0], "dsptest") && argc >= 3) {
         // bench A/B: fast FFT vs the P2 reference on the same capture
         // dsptest <div> <blocks>
@@ -196,7 +200,7 @@ static void cmd(char *line)
     } else if (!strcmp(argv[0], "ping")) {
         printf("@OK pong mhz=%lu\n", (unsigned long)capture_tuned_mhz());
     } else {
-        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | tcap <mhz> <div> <n> [us] | ping\n");
+        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | find <khz> | tcap <mhz> <div> <n> [us] | ping\n");
     }
     fflush(stdout);
 }

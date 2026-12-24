@@ -87,6 +87,13 @@ void speaker_beep(uint32_t freq_hz, uint32_t ms)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, SPK_CHAN);
 }
 
+void speaker_tone(uint32_t freq_hz)
+{
+    if (freq_hz) ledc_set_freq(LEDC_LOW_SPEED_MODE, SPK_TIMER, freq_hz);
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, SPK_CHAN, freq_hz ? SPK_DUTY : 0);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, SPK_CHAN);
+}
+
 // ---- I2C scan on CN1 ----
 int i2c_scan(uint8_t *found, int max)
 {

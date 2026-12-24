@@ -9,6 +9,7 @@
 #include "display.h"
 #include "dsp.h"
 #include "orient.h"
+#include "find.h"
 #include "touch.h"
 
 #include "driver/gpio.h"
@@ -68,10 +69,12 @@ static const uint8_t PAN_AVGS[] = { 1, 2, 4, 8 };
 #define PAN_USE_KHZ    9000     // usable |offset| from the LO: flat to +-2 dB (bench), Nyquist spur beyond
 #define PAN_GUARD_KHZ  250      // the DC blocker's notch around the LO
 
-typedef enum { MODE_LIVE, MODE_PAN } scan_mode_t;
+typedef enum { MODE_LIVE, MODE_PAN, MODE_FIND } scan_mode_t;
+#define FIND_PRESS_US 600000     // hold on the spectrum or waterfall this long to open Find
 
 typedef struct {
     scan_mode_t mode;
+    scan_mode_t find_from;        // where BACK in Find returns to
     uint32_t mhz;
     int rate, step, avg;          // live: indices into the tables above
     int band, pavg;               // pan: indices
@@ -97,6 +100,7 @@ static const uint16_t NODATA_WF = DISPLAY_BE(RGB565(36, 20, 20));
 
 static volatile int s_req_rate = -1, s_req_avg = -1;   // console requests (live)
 static volatile int s_req_band = -1, s_req_pavg = -1;  // console requests (pan)
+static volatile int32_t s_req_find;                    // console request (find), kHz
 
 static void make_palette(void)
 {
@@ -281,6 +285,31 @@ static void enter_pan(void)
              PAN_AVGS[st.pavg]);
 }
 
+static void enter_find(int32_t khz)
+{
+    if (st.mode != MODE_FIND) st.find_from = st.mode;
+    st.mode = MODE_FIND;
+    find_enter(khz);
+}
+
+static void leave_find(void)
+{
+    find_exit();
+    if (st.find_from == MODE_PAN) {
+        enter_pan();
+    } else {
+        const int32_t khz = find_target_khz();
+        enter_live((uint32_t)((khz + 500) / 1000));
+    }
+}
+
+bool scanner_find(int32_t khz)
+{
+    if (khz < 2200000 || khz > 5900000) return false;
+    s_req_find = khz;
+    return true;
+}
+
 bool scanner_set(int rate_idx, int avg_idx)
 {
     if (rate_idx < 0 || rate_idx >= (int)sizeof RATE_DIV || avg_idx < 0 || avg_idx >= (int)sizeof AVGS) return false;
@@ -304,8 +333,22 @@ bool scanner_hold_reset(void)
     return true;
 }
 
+// Frequency (kHz) under screen column x in the live or panorama view.
+static int32_t x_to_khz(int x)
+{
+    if (st.mode == MODE_PAN) {
+        const band_t *b = &BANDS[st.band];
+        return b->lo * 1000 + (int32_t)((int64_t)(2 * x + 1) * (b->hi - b->lo) * 1000 / (2 * DISPLAY_W));
+    }
+    return (int32_t)st.mhz * 1000 + (int32_t)((int64_t)(2 * x + 1 - DISPLAY_W) * RATE_MSPS[st.rate] * 1000 / (2 * DISPLAY_W));
+}
+
 static void on_tap(int x, int y)
 {
+    if (st.mode == MODE_FIND) {
+        if (!find_tap(x, y)) leave_find();
+        return;
+    }
     if (y >= BTN_Y) {
         int col = x / BTN_W, row = (y - BTN_Y) / BTN_H;
         if (col >= BTN_COLS) col = BTN_COLS - 1;
@@ -344,8 +387,7 @@ static void on_tap(int x, int y)
             if (mhz != (int32_t)st.mhz) retune((uint32_t)mhz);
         } else {
             // open the tapped frequency in live mode
-            const band_t *b = &BANDS[st.band];
-            const int32_t khz = b->lo * 1000 + (int32_t)((int64_t)(2 * x + 1) * (b->hi - b->lo) * 1000 / (2 * DISPLAY_W));
+            const int32_t khz = x_to_khz(x);
             if (rx_ok_khz(khz)) enter_live((uint32_t)((khz + 500) / 1000));
         }
     }
@@ -645,7 +687,9 @@ void scanner_run(const touch_cal_t *cal)
     clear_traces();
     redraw_chrome();
 
-    bool was_pressed = false;
+    bool was_pressed = false, press_pending = false;
+    int press_x = 0, press_y = 0;
+    int64_t t_press = 0;
     int last_btn = 1;
     int64_t t_btn = 0;
     bool long_done = true;
@@ -660,10 +704,23 @@ void scanner_run(const touch_cal_t *cal)
         // ---- input ----
         touch_sample_t t;
         if (cal && touch_read(&t) == ESP_OK) {
+            const int64_t tn = esp_timer_get_time();
             if (t.pressed && !was_pressed) {
-                int sx, sy;
-                touch_cal_map(cal, &t, &sx, &sy);
-                on_tap(sx, sy);
+                touch_cal_map(cal, &t, &press_x, &press_y);
+                if (st.mode == MODE_FIND || press_y >= BTN_Y || press_y < SPEC_Y) {
+                    on_tap(press_x, press_y);
+                    press_pending = false;
+                } else {
+                    press_pending = true;
+                    t_press = tn;
+                }
+            } else if (t.pressed && press_pending && tn - t_press >= FIND_PRESS_US) {
+                press_pending = false;
+                const int32_t khz = x_to_khz(press_x);
+                if (rx_ok_khz(khz)) enter_find(khz);
+            } else if (!t.pressed && was_pressed && press_pending) {
+                press_pending = false;
+                on_tap(press_x, press_y);
             }
             was_pressed = t.pressed;
         }
@@ -686,9 +743,18 @@ void scanner_run(const touch_cal_t *cal)
         } else if (!b && !long_done && tnow - t_btn >= LONG_PRESS_US) {
             long_done = true;
             orient_toggle_flip();
-            clear_traces();
-            redraw_chrome();
+            if (st.mode == MODE_FIND) {
+                find_enter(find_target_khz());
+            } else {
+                clear_traces();
+                redraw_chrome();
+            }
         }
+        if (s_req_find > 0) {
+            enter_find(s_req_find);
+            s_req_find = 0;
+        }
+        if ((s_req_rate >= 0 || s_req_band >= 0) && st.mode == MODE_FIND) find_exit();
         if (s_req_rate >= 0) {
             st.rate = s_req_rate; st.avg = s_req_avg; s_req_rate = -1;
             if (st.mode == MODE_LIVE) redraw_chrome();
@@ -700,6 +766,16 @@ void scanner_run(const touch_cal_t *cal)
         }
         if (st.paused) {
             vTaskDelay(pdMS_TO_TICKS(30));
+            continue;
+        }
+
+        if (st.mode == MODE_FIND) {
+            find_frame();
+            static unsigned find_n;
+            if ((++find_n & 3) == 0) vTaskDelay(1);   // single core: let the console and idle run
+            frames = 0; t_cap = t_dsp = t_draw = 0; pt = (pan_times_t){ 0 };
+            t_win = esp_timer_get_time();                // scanner stats restart on return
+            retunes_win = s_retunes;
             continue;
         }
 

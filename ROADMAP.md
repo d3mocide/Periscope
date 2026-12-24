@@ -77,9 +77,10 @@ portrait build, WORKLOG 2026-12-24). The busy channels line up with the host's A
 
 ## P4 — Find
 
-- [ ] Hot/cold power readout on one frequency, with an audio tone on the
-  speaker.
-- [ ] Optional GPS (P5 connector) heatmap, kept on the SD card only.
+- [x] Hot/cold power readout on one frequency, with an audio tone on the
+  speaker. Status: implemented and bench-measured (AP channel +13 to +17 dB
+  against +5 dB on a quiet channel); walk test with Will pending.
+- [ ] Optional GPS (P5 connector; no GPS is fitted on this board) heatmap, kept on the SD card only.
 
 ## P5 — What's that signal?
 

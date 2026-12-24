@@ -1,0 +1,19 @@
+// P4 "Find": hot/cold strength of one frequency, for walking towards an
+// emitter. Strength is the peak in a small band around the target over the
+// noise floor of the same capture, so it stays meaningful while AGC moves the
+// gain (absolute levels need spec R-4 or manual gain). Shown as a big number,
+// a bar, and a scrolling history; also a beep rate/pitch and the RGB LED.
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// Takes over the screen below the two status lines... and all of it, really.
+void find_enter(int32_t target_khz);
+// One measurement and redraw. Call repeatedly while in find mode.
+void find_frame(void);
+// A tap at screen (x, y). Returns false when the user pressed BACK.
+bool find_tap(int x, int y);
+// Stops the tone and the LED.
+void find_exit(void);
+int32_t find_target_khz(void);

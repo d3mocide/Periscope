@@ -15,6 +15,10 @@ bool scanner_set(int rate_idx, int avg_idx);
 // console). Returns false if either index is out of range.
 bool scanner_pan(int band_idx, int avg_idx);
 
+// Opens Find (P4) on a frequency in kHz (from the host console). Returns
+// false outside 2200-5900 MHz.
+bool scanner_find(int32_t khz);
+
 // Host bench: prints the panorama columns and peak hold (@PAN/@COL/@HOLD).
 void scanner_dump(void);
 // Clears the peak-hold trace.

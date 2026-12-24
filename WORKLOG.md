@@ -4,6 +4,51 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — P4 Find mode (hot/cold on one frequency)
+
+**What:** `find.c`. Hold a finger on the spectrum or waterfall for 0.6 s, in
+live or pan mode, to open Find on the frequency under it. The console command
+is `find <khz>`. BACK returns to the mode Find was opened from.
+- **LO choice:** an integer-MHz LO 3–7 MHz away from the target, which keeps
+  the target off the DC notch and inside the flat ±9 MHz passband. LOs whose
+  predicted LO-tied spur (40/48 MHz model, P3 notes) falls within the band are
+  skipped.
+- **Capture:** 20 MS/s, 4 blocks per frame.
+- **Reading:** the peak in the target band (BW 0.2/1/5 MHz) over the noise
+  floor of the same capture. It is relative, so it holds while AGC moves the
+  gain. Absolute levels need R-4 or manual gain.
+- **Screen:** a big dB number, a heat-coloured bar with a peak marker, and a
+  strength history in the hardware-scrolled area.
+- **Beeps and LED:** Geiger-style beeps (off by default; TONE button), faster
+  and higher with signal. The RGB LED goes blue → red. Both are off when Find
+  is left.
+
+**First attempt failed:** the readout was the smoothed per-frame reading.
+Wi-Fi is bursty and a 150 µs capture usually misses the packet, so the
+nearest AP (channel 6) read +2 to +7 dB, barely above a quiet channel. Fixed:
+the readout is now the peak over the last 16 frames (about 250 ms), rising at
+once and falling back slowly. The log also counts "hits", meaning frames 10 dB
+or more over the floor.
+
+**Bench (BW 1 MHz, about 66 fps, readout after 2 s):**
+
+| Target | Shown | Hits per 2 s |
+|---|---|---|
+| 2437 (AP ch 6) | +13.0 to +16.6 dB | 12–15 / 134 |
+| 2412 (ch 1) | +6 to +12 dB | 1–6 |
+| 2495 (quiet) | +5 to +8 dB | 1–7 |
+| 5785 (AP) | +6 to +12.5 dB | 1–4 |
+| 5600 (quiet) | +4.9 to +5.6 dB | 0 |
+
+The quiet baseline is about +5 dB, because the readout takes the maximum of
+about 25 noise bins over 16 frames. On return the scanner restarts its stats
+window. Its frame rate is unchanged (48 fps at 20 MS/s, avg 8).
+
+**Still to do (with Will):** walk test towards a known emitter; check the
+long-press feel; hear the beeps (speaker currently disconnected).
+
+---
+
 ## 2026-12-24 — Portrait UI with hardware-scrolled waterfall; faster DSP
 
 **Why:** Will expects most use in portrait (pocket, external antenna), with
