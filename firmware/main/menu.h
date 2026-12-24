@@ -10,6 +10,7 @@ typedef enum {
     MENU_GO_LIVE,
     MENU_GO_PAN,
     MENU_GO_FIND,
+    MENU_DO_ORIENT,     // portrait <-> landscape
     MENU_DO_FLIP,
     MENU_DO_CALIBRATE,
 } menu_action_t;

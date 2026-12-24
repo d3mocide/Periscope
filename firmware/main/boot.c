@@ -12,11 +12,14 @@
 
 static const char *TAG = "boot";
 
-#define ROW_Y0   58
-#define ROW_H    17
+// Portrait: 17 px rows with the big font. Landscape (240 high): 13 px rows,
+// small font, so twelve checks still fit above the bar.
+#define LAND     display_landscape()
+#define ROW_Y0   (LAND ? 56 : 58)
+#define ROW_H    (LAND ? 13 : 17)
 #define MAX_ROWS 13
-#define BAR_Y    288
-#define MSG_Y    302
+#define BAR_Y    (DISPLAY_H - 32)
+#define MSG_Y    (DISPLAY_H - 18)
 
 static struct {
     char name[10];
@@ -37,7 +40,7 @@ static void draw_title(void)
     snprintf(line, sizeof line, "%.30s  SELF-TEST", esp_app_get_description()->version);
     display_text((DISPLAY_W - (int)strlen(line) * 6) / 2, 36, line, COLOR_GREY, COLOR_BLACK, 1);
     display_fill(8, 50, DISPLAY_W - 16, 1, COLOR_GREY);
-    display_fill(8, BAR_Y - 6, DISPLAY_W - 16, 1, COLOR_GREY);
+    display_fill(8, BAR_Y - 5, DISPLAY_W - 16, 1, COLOR_GREY);
 }
 
 static void draw_row(int i)
@@ -45,18 +48,19 @@ static void draw_row(int i)
     static const char *const RES[] = { "OK", "FAIL", "NONE", "SKIP" };
     static const uint16_t COL[] = { COLOR_GREEN, COLOR_RED, COLOR_GREY, COLOR_GREY };
     const int y = ROW_Y0 + i * ROW_H;
+    const int sc = LAND ? 1 : 2;                   // name and result font
     char name[12];
     snprintf(name, sizeof name, "%-8.8s", s_rows[i].name);
-    display_text(8, y, name, COLOR_WHITE, COLOR_BLACK, 2);
-    // detail: 12 characters at scale 1, vertically centred in the row
+    display_text(8, y, name, COLOR_WHITE, COLOR_BLACK, sc);
+    // detail: 12 characters at scale 1, centred in the row
     char det[16];
     snprintf(det, sizeof det, "%-12.12s", s_rows[i].detail);
-    display_text(108, y + 4, det, COLOR_GREY, COLOR_BLACK, 1);
+    display_text(LAND ? 120 : 108, y + (sc - 1) * 4, det, COLOR_GREY, COLOR_BLACK, 1);
     const char *r = s_rows[i].result < 0 ? "..." : RES[s_rows[i].result];
     const uint16_t c = s_rows[i].result < 0 ? COLOR_YELLOW : COL[s_rows[i].result];
     char rr[6];
     snprintf(rr, sizeof rr, "%4s", r);
-    display_text(DISPLAY_W - 8 - 4 * 12, y, rr, c, COLOR_BLACK, 2);
+    display_text(DISPLAY_W - 8 - 4 * 6 * sc, y, rr, c, COLOR_BLACK, sc);
 }
 
 static void draw_bar(void)

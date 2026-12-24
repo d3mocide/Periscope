@@ -14,6 +14,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_st7789.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -34,14 +35,28 @@ static const char *TAG = "display";
 
 // One strip of pixels per transfer: full width x 16 rows (10 KiB).
 #define STRIP_ROWS      16
-#define STRIP_PIXELS    (DISPLAY_W * STRIP_ROWS)
+#define STRIP_PIXELS    (PANEL_W * STRIP_ROWS)
 
 static esp_lcd_panel_io_handle_t s_io;
 static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_done;
 static uint16_t *s_strip;   // DMA-capable, internal RAM, on the heap
 static int s_variant;
+static bool s_land;
+static int s_w = PANEL_W, s_h = PANEL_H;
 static int s_sc_m0, s_sc_h, s_sc_vsp;   // scroll area in frame-memory rows, start pointer
+// software scroll (landscape): rows in PSRAM, newest at s_sw_head
+static uint16_t *s_sw;
+static int s_sw_top, s_sw_h, s_sw_w, s_sw_head;
+static int64_t s_sw_drawn;   // last full redraw, us
+
+// A full software redraw is ~70 KB over SPI (~19 ms), so it runs at most
+// every SW_REDRAW_US; rows pushed in between are kept and appear together.
+#define SW_REDRAW_US 80000
+
+int display_w(void) { return s_w; }
+int display_h(void) { return s_h; }
+bool display_landscape(void) { return s_land; }
 
 static bool on_color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *e, void *ctx)
 {
@@ -104,8 +119,8 @@ esp_err_t display_init(void)
     if (err == ESP_OK) err = esp_lcd_panel_reset(s_panel);   // software reset (no reset GPIO)
     if (err == ESP_OK) err = esp_lcd_panel_init(s_panel);
     if (err == ESP_OK) err = esp_lcd_panel_invert_color(s_panel, LCD_INVERT);
-    if (err == ESP_OK) err = esp_lcd_panel_swap_xy(s_panel, false);
-    if (err == ESP_OK) err = esp_lcd_panel_mirror(s_panel, s_variant != 0, s_variant != 0);
+    if (err == ESP_OK) err = esp_lcd_panel_swap_xy(s_panel, s_land);
+    if (err == ESP_OK) err = esp_lcd_panel_mirror(s_panel, s_land ? s_variant == 0 : s_variant != 0, s_variant != 0);
     if (err == ESP_OK) err = esp_lcd_panel_disp_on_off(s_panel, true);
     bus_unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "panel init");
@@ -130,15 +145,20 @@ void display_scroll_off(void)
     tx_param(CMD_VSCRSADD, sa, 2);
     tx_param(CMD_NORON, NULL, 0);
     s_sc_h = 0;
+    s_sw_h = 0;
     bus_unlock();
 }
 
-void display_set_variant(int v)
+void display_set_mode(bool landscape, int v)
 {
     display_scroll_off();
     bus_lock();
     s_variant = v ? 1 : 0;
-    esp_lcd_panel_mirror(s_panel, s_variant != 0, s_variant != 0);
+    s_land = landscape;
+    s_w = landscape ? PANEL_H : PANEL_W;
+    s_h = landscape ? PANEL_W : PANEL_H;
+    esp_lcd_panel_swap_xy(s_panel, s_land);
+    esp_lcd_panel_mirror(s_panel, s_land ? s_variant == 0 : s_variant != 0, s_variant != 0);
     bus_unlock();
     display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
 }
@@ -154,8 +174,25 @@ static inline int mem_row(int y)
     return s_variant ? LCD_ROWS - 1 - y : y;
 }
 
-void display_scroll_area(int top, int height)
+static void sw_row(int y, uint16_t *row, void *ctx)
 {
+    const int r = (s_sw_head - y + s_sw_h) % s_sw_h;   // y = 0: newest
+    memcpy(row, s_sw + r * s_sw_w, s_sw_w * 2);
+}
+
+void display_scroll_area(int top, int height, int width)
+{
+    if (s_land) {
+        if (height <= 0 || width <= 0 || width > DISPLAY_MAX_W || top < 0 || top + height > s_h) return;
+        if (!s_sw) s_sw = heap_caps_malloc(PANEL_W * DISPLAY_MAX_W * 2, MALLOC_CAP_SPIRAM);
+        if (!s_sw) return;
+        memset(s_sw, 0, (size_t)height * width * 2);
+        s_sw_top = top;
+        s_sw_h = height;
+        s_sw_w = width;
+        s_sw_head = 0;
+        return;
+    }
     if (height <= 0 || top < 0 || top + height > LCD_ROWS) return;
     // in frame-memory rows: variant 0 keeps the screen order, variant 1 flips it
     s_sc_m0 = s_variant ? LCD_ROWS - top - height : top;
@@ -177,6 +214,16 @@ void display_scroll_area(int top, int height)
 // oldest row) and vsp steps forward.
 void display_scroll_push(const uint16_t *row_be)
 {
+    if (s_land) {
+        if (!s_sw_h) return;
+        s_sw_head = (s_sw_head + 1) % s_sw_h;
+        memcpy(s_sw + s_sw_head * s_sw_w, row_be, s_sw_w * 2);
+        const int64_t now = esp_timer_get_time();
+        if (now - s_sw_drawn < SW_REDRAW_US) return;
+        s_sw_drawn = now;
+        display_render(0, s_sw_top, s_sw_w, s_sw_h, sw_row, NULL);
+        return;
+    }
     if (!s_sc_h) return;
     int m;
     if (s_variant == 0) {

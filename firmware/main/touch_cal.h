@@ -22,5 +22,6 @@ esp_err_t touch_cal_save(const touch_cal_t *cal);
 // Runs the on-screen four-target routine (blocks until done).
 esp_err_t touch_cal_run(touch_cal_t *cal);
 void touch_cal_map(const touch_cal_t *cal, const touch_sample_t *t, int *sx, int *sy);
-// The screen is shown turned 180 degrees from upright portrait.
-void touch_cal_set_rot180(bool on);
+// How the screen is shown: portrait or landscape (USB on the right), and
+// turned 180 degrees from that.
+void touch_cal_set_orientation(bool landscape, bool rot180);

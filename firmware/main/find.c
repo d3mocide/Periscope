@@ -9,6 +9,7 @@
 #include "dsp.h"
 #include "extras.h"
 #include "settings.h"
+#include "ui.h"
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -16,18 +17,16 @@
 
 static const char *TAG = "find";
 
-// Same screen grid as the scanner (portrait 240 x 320).
-#define STATUS_Y    0
-#define BIG_Y       24
-#define BAR_Y       80
+// The scanner's screen grid (ui.c): the readout and bar in the spectrum area,
+// the strength history in the waterfall area.
+#define COLS        (ui()->plot_w)
+#define STATUS_Y    (ui()->status_y)
+#define BIG_Y       (ui()->spec.y + 8)
 #define BAR_H       24
-#define AXIS_Y      112
-#define HIST_Y      120
-#define HIST_H      152
-#define BTN_Y       272
-#define BTN_COLS    3
-#define BTN_W       (DISPLAY_W / BTN_COLS)
-#define BTN_H       24
+#define BAR_Y       (ui()->spec.y + ui()->spec.h - BAR_H - 8)
+#define AXIS_Y      (ui()->axis_y)
+#define HIST_Y      (ui()->wf.y)
+#define HIST_H      (ui()->wf.h)
 
 #define F_DIV       2           // 20 MS/s
 #define F_FS_KHZ    20000
@@ -117,32 +116,23 @@ static void bar_row(int y, uint16_t *row, void *ctx)
 {
     static const uint16_t TICK = DISPLAY_BE(RGB565(48, 48, 48));
     static const uint16_t PEAK = DISPLAY_BE(RGB565(255, 255, 255));
-    const int len = f.disp <= 0 ? 0 : f.disp * DISPLAY_W / F_DB10_FULL;
-    const int pk = f.peak * DISPLAY_W / F_DB10_FULL;
-    for (int c = 0; c < DISPLAY_W; c++) {
+    const int w = COLS;
+    const int len = f.disp <= 0 ? 0 : f.disp * w / F_DB10_FULL;
+    const int pk = f.peak * w / F_DB10_FULL;
+    for (int c = 0; c < w; c++) {
         uint16_t px = 0;
-        if (c < len) px = DISPLAY_BE(heat(c * F_DB10_FULL / DISPLAY_W));
-        else if (c % (DISPLAY_W / 5) == 0) px = TICK;   // every 10 dB
+        if (c < len) px = DISPLAY_BE(heat(c * F_DB10_FULL / w));
+        else if (c % (w / 5) == 0) px = TICK;   // every 10 dB
         if (c == pk || c == pk - 1) px = PEAK;
         row[c] = px;
     }
 }
 
+// < > move the target by half the bandwidth, - + widen / narrow the band.
 static void draw_buttons(void)
 {
-    char lab[6][10] = { "F-", "F+", "", "", "PKCLR", "BACK" };
-    const uint16_t bw = BW_KHZ[f.bw];
-    if (bw >= 1000) snprintf(lab[2], sizeof lab[2], "BW%u", bw / 1000);
-    else snprintf(lab[2], sizeof lab[2], "BW.%u", bw / 100);
-    snprintf(lab[3], sizeof lab[3], "%s", f.tone ? "TONE" : "tone");
-    for (int i = 0; i < 6; i++) {
-        const int x = (i % BTN_COLS) * BTN_W, y = BTN_Y + (i / BTN_COLS) * BTN_H;
-        display_fill(x, y, BTN_W, BTN_H, COLOR_GREY);
-        display_fill(x + 2, y + 2, BTN_W - 4, BTN_H - 4, COLOR_BLACK);
-        const int tw = (int)strlen(lab[i]) * 12;
-        const uint16_t fg = (i == 3 && f.tone) ? COLOR_YELLOW : COLOR_WHITE;
-        display_text(x + (BTN_W - tw) / 2, y + (BTN_H - 16) / 2, lab[i], fg, COLOR_BLACK, 2);
-    }
+    const char *lab[UI_NBTN] = { "<", "-", "+", ">", "TONE", "PKCLR", "BACK", "MENU" };
+    ui_draw_buttons(lab, f.tone ? 1u << UI_OPT1 : 0);
 }
 
 static void retarget(int32_t khz)
@@ -172,11 +162,15 @@ void find_enter(int32_t target_khz)
 
 void find_redraw(void)
 {
-    display_fill(0, 0, DISPLAY_W, HIST_Y, COLOR_BLACK);
-    display_fill(0, HIST_Y, DISPLAY_W, HIST_H, COLOR_BLACK);
-    display_scroll_area(HIST_Y, HIST_H);
-    // 40 columns: a label every 8 characters = 48 px = 10 dB
-    display_text(0, AXIS_Y, "0       10      20      30      40   DB", COLOR_GREY, COLOR_BLACK, 1);
+    display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
+    display_scroll_area(HIST_Y, HIST_H, COLS);
+    // a label every 10 dB, under the bar's ticks
+    for (int k = 0; k < 5; k++) {
+        char lab[4];
+        snprintf(lab, sizeof lab, "%d", k * 10);
+        display_text(k * COLS / 5, AXIS_Y, lab, COLOR_GREY, COLOR_BLACK, 1);
+    }
+    display_text(COLS - 12, AXIS_Y, "DB", COLOR_GREY, COLOR_BLACK, 1);
     draw_buttons();
 }
 
@@ -192,26 +186,30 @@ void find_exit(void)
     rgb_led_set(0, 0, 0);
 }
 
-bool find_tap(int x, int y)
+find_tap_t find_tap(int x, int y)
 {
-    if (y < BTN_Y) return true;
-    int col = x / BTN_W, row = (y - BTN_Y) / BTN_H;
-    if (col >= BTN_COLS) col = BTN_COLS - 1;
-    if (row > 1) row = 1;
+    const int nbw = (int)(sizeof BW_KHZ / sizeof BW_KHZ[0]);
     const int32_t step = BW_KHZ[f.bw] / 2;
-    switch (row * BTN_COLS + col) {
-    case 0: retarget(f.target - step); break;
-    case 1: retarget(f.target + step); break;
-    case 2: f.bw = (f.bw + 1) % (int)(sizeof BW_KHZ / sizeof BW_KHZ[0]); retarget(f.target); break;
-    case 3:
+    switch (ui_button_at(x, y)) {
+    case UI_LEFT: retarget(f.target - step); break;
+    case UI_RIGHT: retarget(f.target + step); break;
+    case UI_PLUS:                                   // zoom in: narrower band
+        if (f.bw > 0) { f.bw--; retarget(f.target); }
+        break;
+    case UI_MINUS:
+        if (f.bw < nbw - 1) { f.bw++; retarget(f.target); }
+        break;
+    case UI_OPT1:
         f.tone = !f.tone;
         if (!f.tone) { speaker_tone(0); f.beeping = false; }
         break;
-    case 4: f.peak = 0; break;
-    case 5: find_exit(); return false;
+    case UI_OPT2: f.peak = 0; break;
+    case UI_OPT3: find_exit(); return FIND_BACK;
+    case UI_MENU: find_exit(); return FIND_MENU;
+    default: return FIND_STAY;
     }
     draw_buttons();
-    return true;
+    return FIND_STAY;
 }
 
 static void audio_led(int64_t now)
@@ -276,16 +274,18 @@ void find_frame(void)
     char line[80];
     char t[24];
     snprintf(t, sizeof t, "%ld.%01ld", (long)(f.target / 1000), (long)(f.target % 1000 / 100));
-    snprintf(line, sizeof line, "FIND %s MHZ  LO %ld  %4d.%d FPS", t, (long)(f.lo / 1000), f.fps10 / 10, f.fps10 % 10);
+    const uint16_t bw = BW_KHZ[f.bw];
+    snprintf(line, sizeof line, "FIND %s MHZ BW %u.%u LO %ld %d.%d FPS ", t, bw / 1000, bw % 1000 / 100,
+             (long)(f.lo / 1000), f.fps10 / 10, f.fps10 % 10);
     display_text(0, STATUS_Y, line, COLOR_YELLOW, COLOR_BLACK, 1);
     snprintf(line, sizeof line, "PEAK %+5.1f DB  GAIN %2u-%-2u  FL %d.%d   ", f.peak / 10.0, f.gmin, f.gmax,
              f.floor / 10, abs(f.floor) % 10);
     display_text(0, STATUS_Y + 8, line, COLOR_CYAN, COLOR_BLACK, 1);
     snprintf(line, sizeof line, "%+5.1f DB", f.disp / 10.0);
-    display_text((DISPLAY_W - 8 * 24) / 2, BIG_Y, line, heat(f.disp), COLOR_BLACK, 4);
-    display_render(0, BAR_Y, DISPLAY_W, BAR_H, bar_row, NULL);
+    display_text((COLS - 8 * 24) / 2, BIG_Y, line, heat(f.disp), COLOR_BLACK, 4);
+    display_render(0, BAR_Y, COLS, BAR_H, bar_row, NULL);
     static uint16_t *hist;
-    if (!hist) hist = heap_caps_malloc(DISPLAY_W * sizeof hist[0], MALLOC_CAP_INTERNAL);
+    if (!hist) hist = heap_caps_malloc(DISPLAY_MAX_W * sizeof hist[0], MALLOC_CAP_INTERNAL);
     if (hist) {
         bar_row(0, hist, NULL);
         display_scroll_push(hist);

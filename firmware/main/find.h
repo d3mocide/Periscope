@@ -14,8 +14,10 @@ void find_enter(int32_t target_khz);
 void find_redraw(void);
 // One measurement and redraw. Call repeatedly while in find mode.
 void find_frame(void);
-// A tap at screen (x, y). Returns false when the user pressed BACK.
-bool find_tap(int x, int y);
+typedef enum { FIND_STAY, FIND_BACK, FIND_MENU } find_tap_t;
+// A tap at screen (x, y): stay, or leave by BACK (to where Find was opened
+// from) or MENU. Leaving stops the tone and the LED.
+find_tap_t find_tap(int x, int y);
 // Stops the tone and the LED.
 void find_exit(void);
 // Last target, 0 before Find was first used.

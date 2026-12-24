@@ -21,11 +21,29 @@ static const char *TAG = "touch_cal";
 #define CAL_MAX_ERR   12.0f   // px; worst residual allowed for a good fit
 #define POLL_MS       20
 
-static bool s_rot180;
+static bool s_rot180, s_land;
 
-void touch_cal_set_rot180(bool on)
+void touch_cal_set_orientation(bool landscape, bool rot180)
 {
-    s_rot180 = on;
+    s_land = landscape;
+    s_rot180 = rot180;
+}
+
+// Upright portrait (stored) -> screen. Landscape has the USB ports on the
+// right: landscape x = portrait y, landscape y = 239 - portrait x.
+static void to_screen(int px, int py, int *sx, int *sy)
+{
+    int x = px, y = py;
+    if (s_land) {
+        x = py;
+        y = (PANEL_W - 1) - px;
+    }
+    if (s_rot180) {
+        x = DISPLAY_W - 1 - x;
+        y = DISPLAY_H - 1 - y;
+    }
+    *sx = x;
+    *sy = y;
 }
 
 static esp_err_t load_key(const char *key, touch_cal_t *cal)
@@ -51,7 +69,7 @@ esp_err_t touch_cal_load(touch_cal_t *cal)
     // Landscape had the USB ports on the right edge (Will, 2026-12-24), so
     // upright portrait is landscape turned a quarter: portrait x = 239 - ly,
     // portrait y = lx.
-    *cal = (touch_cal_t){ -l.d, -l.e, (DISPLAY_W - 1) - l.f, l.a, l.b, l.c };
+    *cal = (touch_cal_t){ -l.d, -l.e, (PANEL_W - 1) - l.f, l.a, l.b, l.c };
     ESP_LOGI(TAG, "converted the landscape calibration to portrait");
     return touch_cal_save(cal);
 }
@@ -69,12 +87,9 @@ esp_err_t touch_cal_save(const touch_cal_t *cal)
 
 void touch_cal_map(const touch_cal_t *cal, const touch_sample_t *t, int *sx, int *sy)
 {
-    int x = (int)lroundf(cal->a * t->x + cal->b * t->y + cal->c);
-    int y = (int)lroundf(cal->d * t->x + cal->e * t->y + cal->f);
-    if (s_rot180) {
-        x = DISPLAY_W - 1 - x;
-        y = DISPLAY_H - 1 - y;
-    }
+    int x, y;
+    to_screen((int)lroundf(cal->a * t->x + cal->b * t->y + cal->c),
+              (int)lroundf(cal->d * t->x + cal->e * t->y + cal->f), &x, &y);
     *sx = x < 0 ? 0 : (x >= DISPLAY_W ? DISPLAY_W - 1 : x);
     *sy = y < 0 ? 0 : (y >= DISPLAY_H ? DISPLAY_H - 1 : y);
 }
@@ -192,10 +207,14 @@ esp_err_t touch_cal_run(touch_cal_t *cal)
         ESP_LOGI(TAG, "fit %s, worst residual %.1f px: sx=%.5f*x%+.5f*y%+.1f sy=%.5f*x%+.5f*y%+.1f",
                  ok ? "ok" : "singular", worst, cal->a, cal->b, cal->c, cal->d, cal->e, cal->f);
         if (ok && worst <= CAL_MAX_ERR) {
+            // fitted to the screen as shown: store it upright portrait
             if (s_rot180) {
-                // fitted to the turned screen: store it upright
                 *cal = (touch_cal_t){ -cal->a, -cal->b, (DISPLAY_W - 1) - cal->c,
                                       -cal->d, -cal->e, (DISPLAY_H - 1) - cal->f };
+            }
+            if (s_land) {
+                // portrait x = 239 - landscape y, portrait y = landscape x
+                *cal = (touch_cal_t){ -cal->d, -cal->e, (PANEL_W - 1) - cal->f, cal->a, cal->b, cal->c };
             }
             display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
             return ESP_OK;

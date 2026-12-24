@@ -10,17 +10,19 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 
-// Portrait 240 x 320. Home: title band, then five full-width tiles.
+// Portrait 240 x 320 or landscape 320 x 240; sizes follow the screen.
+// Home: title band, then five full-width tiles.
 #define TITLE_H     44
 #define TILE_Y0     48
-#define TILE_H      50
 #define TILE_GAP    4
 #define N_TILES     5
+#define TILE_H      ((DISPLAY_H - TILE_Y0) / N_TILES - TILE_GAP)   // 50 portrait, 34 landscape
 // Settings and About: title, rows, BACK at the bottom.
-#define ROW_Y0      40
-#define ROW_H       40
-#define BACK_Y      284
+#define N_ROWS      6
+#define ROW_Y0      38
 #define BACK_H      34
+#define BACK_Y      (DISPLAY_H - BACK_H - 2)
+#define ROW_H       ((BACK_Y - ROW_Y0 - 2) / N_ROWS)                // 40 portrait, 27 landscape
 
 static menu_screen_t s_screen;
 static int32_t s_find_khz;
@@ -58,10 +60,11 @@ static void draw_home(void)
     };
     for (int i = 0; i < N_TILES; i++) {
         const int y = TILE_Y0 + i * (TILE_H + TILE_GAP);
+        const int ty = y + (TILE_H - 26) / 2;
         frame(4, y, DISPLAY_W - 8, TILE_H, tiles[i].accent);
-        display_text(16, y + 9, tiles[i].name, COLOR_WHITE, COLOR_BLACK, 2);
-        display_text(16, y + 32, tiles[i].sub, COLOR_GREY, COLOR_BLACK, 1);
-        display_text(DISPLAY_W - 22, y + 17, ">", COLOR_GREY, COLOR_BLACK, 2);
+        display_text(16, ty, tiles[i].name, COLOR_WHITE, COLOR_BLACK, 2);
+        display_text(16, ty + 19, tiles[i].sub, COLOR_GREY, COLOR_BLACK, 1);
+        display_text(DISPLAY_W - 22, y + (TILE_H - 16) / 2, ">", COLOR_GREY, COLOR_BLACK, 2);
     }
 }
 
@@ -71,32 +74,30 @@ static void back_button(void)
     display_text((DISPLAY_W - 4 * 12) / 2, BACK_Y + 9, "BACK", COLOR_WHITE, COLOR_BLACK, 2);
 }
 
-#define N_ROWS 6
 static void draw_row(int i)
 {
-    static const char *const names[N_ROWS] = { "START IN", "FIND BEEPS", "FIND LED", "SCREEN", "TOUCH", "" };
+    static const char *const names[N_ROWS] = { "START IN", "FIND BEEPS", "FIND LED", "SCREEN", "TURN", "TOUCH" };
     char val[16] = "";
     switch (i) {
     case 0: snprintf(val, sizeof val, "%s", settings_get(SET_START, 0) ? "MENU" : "LAST"); break;
     case 1: snprintf(val, sizeof val, "%s", settings_get(SET_FIND_BEEP, 0) ? "ON" : "OFF"); break;
     case 2: snprintf(val, sizeof val, "%s", settings_get(SET_FIND_LED, 1) ? "ON" : "OFF"); break;
-    case 3: snprintf(val, sizeof val, "FLIP"); break;
-    case 4: snprintf(val, sizeof val, "CALIBRATE"); break;
+    case 3: snprintf(val, sizeof val, "%s", display_landscape() ? "LANDSCAPE" : "PORTRAIT"); break;
+    case 4: snprintf(val, sizeof val, "180"); break;
+    case 5: snprintf(val, sizeof val, "CALIBRATE"); break;
     default: return;
     }
-    const int y = ROW_Y0 + i * ROW_H;
+    const int y = ROW_Y0 + i * ROW_H, ty = y + (ROW_H - 4 - 16) / 2;
     frame(4, y, DISPLAY_W - 8, ROW_H - 4, 0);
-    display_text(12, y + 10, names[i], COLOR_WHITE, COLOR_BLACK, 2);
+    display_text(12, ty, names[i], COLOR_WHITE, COLOR_BLACK, 2);
     const int vw = (int)strlen(val) * 12;
-    display_text(DISPLAY_W - 12 - vw, y + 10, val, i < 3 ? COLOR_YELLOW : COLOR_CYAN, COLOR_BLACK, 2);
+    display_text(DISPLAY_W - 12 - vw, ty, val, i < 4 ? COLOR_YELLOW : COLOR_CYAN, COLOR_BLACK, 2);
 }
 
 static void draw_settings(void)
 {
     title("SETTINGS", NULL);
     for (int i = 0; i < N_ROWS; i++) draw_row(i);
-    display_text(12, ROW_Y0 + 5 * ROW_H + 4, "HOLD BOOT 1 S ANYWHERE TO FLIP", COLOR_GREY, COLOR_BLACK, 1);
-    display_text(12, ROW_Y0 + 5 * ROW_H + 16, "HOLD THE TRACE 0.6 S TO FIND", COLOR_GREY, COLOR_BLACK, 1);
     back_button();
 }
 
@@ -176,8 +177,9 @@ menu_action_t menu_tap(int x, int y)
     case 0: settings_set(SET_START, !settings_get(SET_START, 0)); break;
     case 1: settings_set(SET_FIND_BEEP, !settings_get(SET_FIND_BEEP, 0)); break;
     case 2: settings_set(SET_FIND_LED, !settings_get(SET_FIND_LED, 1)); break;
-    case 3: return MENU_DO_FLIP;
-    case 4: return MENU_DO_CALIBRATE;
+    case 3: return MENU_DO_ORIENT;
+    case 4: return MENU_DO_FLIP;
+    case 5: return MENU_DO_CALIBRATE;
     default: return MENU_NONE;
     }
     draw_row(i);

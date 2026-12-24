@@ -1,5 +1,6 @@
-// ST7789 2.8" 240x320 panel on the shared SPI bus, used in portrait
-// (240 wide x 320 high, USB ports at the bottom). All calls take the bus lock
+// ST7789 2.8" 240x320 panel on the shared SPI bus. Portrait (240 x 320, USB
+// ports at the bottom) or landscape (320 x 240, USB on the right), each in two
+// variants turned 180 degrees from each other. All calls take the bus lock
 // themselves.
 #pragma once
 
@@ -7,8 +8,15 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-#define DISPLAY_W 240
-#define DISPLAY_H 320
+#define PANEL_W       240     // native (portrait) width
+#define PANEL_H       320
+#define DISPLAY_MAX_W 320     // widest screen row in any orientation
+
+// Screen size in the current orientation.
+int display_w(void);
+int display_h(void);
+#define DISPLAY_W display_w()
+#define DISPLAY_H display_h()
 
 // RGB565 helpers
 #define RGB565(r, g, b) ((uint16_t)((((r) & 0xf8) << 8) | (((g) & 0xfc) << 3) | ((b) >> 3)))
@@ -23,16 +31,20 @@
 
 // Requires the SPI bus to be initialised already.
 esp_err_t display_init(void);
-// Portrait address mode: 0 = no mirroring, 1 = mirrored in both axes (the same
-// picture turned 180 degrees). Which one is upright with the USB ports at the
-// bottom is settled on the bench (main.c orientation check). Clears the screen
-// and turns scrolling off.
-void display_set_variant(int v);
+// Address mode. Portrait: variant 0 = no mirroring, 1 = mirrored in both axes
+// (the same picture turned 180 degrees); which one is upright with the USB
+// ports at the bottom is settled on the bench (orient.c). Landscape: axes
+// swapped; variant 0 = mirror X (P0-P3, USB on the right), 1 = mirror Y.
+// Clears the screen and turns scrolling off.
+void display_set_mode(bool landscape, int variant);
+bool display_landscape(void);
 int display_variant(void);
-// Hardware vertical scroll over rows [top, top + height) of the screen. The
-// rest of the screen stays fixed. Newest row at the top, older rows move down.
-void display_scroll_area(int top, int height);
-// Writes one row (DISPLAY_W big-endian pixels) as the new top row.
+// Scrolling area: rows [top, top + height), columns [0, width). Newest row at
+// the top, older rows move down. Portrait uses the panel's hardware vertical
+// scroll (width must be the full 240); landscape keeps the rows in PSRAM and
+// redraws the area on each push.
+void display_scroll_area(int top, int height, int width);
+// Writes one row (width big-endian pixels) as the new top row.
 void display_scroll_push(const uint16_t *row_be);
 void display_scroll_off(void);
 void display_backlight(bool on);

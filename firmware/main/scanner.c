@@ -13,6 +13,7 @@
 #include "menu.h"
 #include "settings.h"
 #include "touch.h"
+#include "ui.h"
 
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
@@ -23,19 +24,14 @@
 
 static const char *TAG = "scan";
 
-// ---- Layout (portrait 240 x 320, USB ports at the bottom) ----
-#define STATUS_Y    0                      // two text lines
-#define SPEC_Y      16
-#define SPEC_H      96
-#define AXIS_Y      (SPEC_Y + SPEC_H)      // 112
-#define WF_Y        (AXIS_Y + 8)           // 120: hardware-scrolled
-#define WF_H        152
-#define BTN_Y       (WF_Y + WF_H)          // 272
-#define BTN_ROWS    2
-#define BTN_COLS    4
-#define BTN_N       (BTN_ROWS * BTN_COLS)
-#define BTN_W       (DISPLAY_W / BTN_COLS) // 60
-#define BTN_H       ((DISPLAY_H - BTN_Y) / BTN_ROWS)   // 24
+// ---- Layout: portrait or landscape (ui.c) ----
+#define COLS        (ui()->plot_w)         // trace columns
+#define STATUS_Y    (ui()->status_y)       // two text lines
+#define SPEC_Y      (ui()->spec.y)
+#define SPEC_H      (ui()->spec.h)
+#define AXIS_Y      (ui()->axis_y)
+#define WF_Y        (ui()->wf.y)           // scrolling
+#define WF_H        (ui()->wf.h)
 #define LONG_PRESS_US 1000000              // BOOT held this long turns the screen
 
 // Spectrum scale: floor - 10 dB at the bottom, 60 dB span.
@@ -90,9 +86,9 @@ static scan_state_t st = { .mode = MODE_LIVE, .mhz = 2437, .rate = 2, .step = 1,
 
 // Heap, not statics (bank-1 limit): set up in scanner_run.
 static int16_t *s_db;                       // spectrum, DSP_N (dsp_work_db)
-static int16_t *s_col;                      // per-column value, dB*10, DISPLAY_W
-static int16_t *s_hold;                     // peak hold, dB*10, DISPLAY_W
-static bool *s_valid;                       // column has data this frame, DISPLAY_W
+static int16_t *s_col;                      // per-column value, dB*10, COLS
+static int16_t *s_hold;                     // peak hold, dB*10, COLS
+static bool *s_valid;                       // column has data this frame, COLS
 static int16_t s_floor = 0;                 // smoothed floor, dB*10
 static bool s_floor_init;
 static uint16_t *s_pal;                     // waterfall palette, 256 big-endian RGB565 (heap)
@@ -112,7 +108,7 @@ static volatile int s_req_drag;                        // console drag, pixels (
 
 bool scanner_drag(int dx)
 {
-    if (!dx || dx < -DISPLAY_W || dx > DISPLAY_W) return false;
+    if (!dx || dx < -COLS || dx > COLS) return false;
     s_req_drag = dx;
     return true;
 }
@@ -146,8 +142,8 @@ static bool rx_ok_khz(int32_t khz)
 
 static void live_bins_to_columns(void)
 {
-    for (int c = 0; c < DISPLAY_W; c++) {
-        int b0 = c * DSP_N / DISPLAY_W, b1 = (c + 1) * DSP_N / DISPLAY_W;
+    for (int c = 0; c < COLS; c++) {
+        int b0 = c * DSP_N / COLS, b1 = (c + 1) * DSP_N / COLS;
         int16_t m = s_db[b0];
         for (int b = b0 + 1; b < b1; b++) if (s_db[b] > m) m = s_db[b];
         s_col[c] = m;
@@ -168,15 +164,15 @@ static void spec_row(int y, uint16_t *row, void *ctx)
     const int level = SPEC_BOTTOM_DB10 + (int)((SPEC_H - 1 - y) * SPEC_DB10_PER_PX);
     const int next = SPEC_BOTTOM_DB10 + (int)((SPEC_H - y) * SPEC_DB10_PER_PX);
     const bool grid = (level / 100) != (next / 100);   // every 10 dB
-    const bool live = st.mode == MODE_LIVE, hold = !live && st.hold;
-    for (int c = 0; c < DISPLAY_W; c++) {
+    const bool live = st.mode == MODE_LIVE, hold = st.hold;
+    for (int c = 0; c < COLS; c++) {
         if (!s_valid[c]) {
             row[c] = ((c + y) & 3) ? BG : NODATA_SPEC;   // hatched: the chip can't receive here
             continue;
         }
         const int v = s_col[c] - s_floor;
         uint16_t px = grid ? GRID : BG;
-        if (live && c == DISPLAY_W / 2) px = CTR;
+        if (live && c == COLS / 2) px = CTR;
         if (v >= next) px = FILL;
         else if (v >= level) px = EDGE;
         if (hold) {
@@ -190,7 +186,7 @@ static void spec_row(int y, uint16_t *row, void *ctx)
 static void push_waterfall_line(void)
 {
     uint16_t *line = s_line;
-    for (int c = 0; c < DISPLAY_W; c++) {
+    for (int c = 0; c < COLS; c++) {
         if (!s_valid[c]) {
             line[c] = NODATA_WF;
             continue;
@@ -203,9 +199,9 @@ static void push_waterfall_line(void)
 
 static void clear_traces(void)
 {
-    display_fill(0, WF_Y, DISPLAY_W, WF_H, COLOR_BLACK);
-    display_scroll_area(WF_Y, WF_H);
-    for (int c = 0; c < DISPLAY_W; c++) s_hold[c] = INT16_MIN;
+    display_fill(0, WF_Y, COLS, WF_H, COLOR_BLACK);
+    display_scroll_area(WF_Y, WF_H, COLS);
+    for (int c = 0; c < COLS; c++) s_hold[c] = INT16_MIN;
     s_floor_init = false;
 }
 
@@ -273,46 +269,37 @@ static void draw_axis(void)
         fmt_mhz10(m, sizeof m, (st.vlo + st.vhi) / 200);
         fmt_mhz10(r, sizeof r, st.vhi / 100);
     }
-    // 40 characters: left edge, centre, right edge
-    snprintf(line, sizeof line, "%-15.15s%-10.10s%15.15s", l, m, r);
+    // left edge, centre, right edge across the plot (6 px characters)
+    const int n = COLS / 6;
+    memset(line, ' ', n);
+    line[n] = 0;
+    const int lm = (int)strlen(m), lr = (int)strlen(r);
+    memcpy(line, l, strlen(l));
+    memcpy(line + (n - lm) / 2, m, lm);
+    memcpy(line + n - lr, r, lr);
     display_text(0, AXIS_Y, line, COLOR_GREY, COLOR_BLACK, 1);
 }
 
+// Nav group: < > move (live: retune by the step; pan: half a view), - +
+// zoom (live: sample rate; pan: the zoom ladder). Options per mode, MENU.
 static void draw_buttons(void)
 {
-    char lab[BTN_N][10] = { { 0 } };
+    char o1[10], o2[10];
     if (st.mode == MODE_LIVE) {
-        snprintf(lab[0], sizeof lab[0], "F-");
-        snprintf(lab[1], sizeof lab[1], "F+");
-        snprintf(lab[2], sizeof lab[2], "S%u", STEPS[st.step]);
-        snprintf(lab[3], sizeof lab[3], "R%u", RATE_MSPS[st.rate]);
-        snprintf(lab[4], sizeof lab[4], "A%u", AVGS[st.avg]);
-        snprintf(lab[5], sizeof lab[5], "PAN");
+        snprintf(o1, sizeof o1, "S%u", STEPS[st.step]);
+        snprintf(o2, sizeof o2, "A%u", AVGS[st.avg]);
     } else {
-        snprintf(lab[0], sizeof lab[0], "%s", BANDS[st.band].name);
-        snprintf(lab[1], sizeof lab[1], "A%u", PAN_AVGS[st.pavg]);
-        snprintf(lab[2], sizeof lab[2], "%s", st.hold ? "HOLD" : "hold");
-        snprintf(lab[3], sizeof lab[3], "OUT");
-        snprintf(lab[4], sizeof lab[4], "IN");
-        snprintf(lab[5], sizeof lab[5], "LIVE");
+        snprintf(o1, sizeof o1, "%s", BANDS[st.band].name);
+        snprintf(o2, sizeof o2, "A%u", PAN_AVGS[st.pavg]);
     }
-    snprintf(lab[6], sizeof lab[6], "FIND");   // Find on the strongest signal shown
-    snprintf(lab[7], sizeof lab[7], "MENU");
-    for (int i = 0; i < BTN_N; i++) {
-        const int x = (i % BTN_COLS) * BTN_W, y = BTN_Y + (i / BTN_COLS) * BTN_H;
-        const bool on = lab[i][0] != 0;
-        display_fill(x, y, BTN_W, BTN_H, on ? COLOR_GREY : COLOR_BLACK);
-        display_fill(x + 2, y + 2, BTN_W - 4, BTN_H - 4, COLOR_BLACK);
-        if (!on) continue;
-        const int tw = (int)strlen(lab[i]) * 12;
-        const uint16_t fg = (st.mode == MODE_PAN && i == 2 && st.hold) ? COLOR_YELLOW : COLOR_WHITE;
-        display_text(x + (BTN_W - tw) / 2, y + (BTN_H - 16) / 2, lab[i], fg, COLOR_BLACK, 2);
-    }
+    const char *lab[UI_NBTN] = { "<", "-", "+", ">", o1, o2, "HOLD", "MENU" };
+    ui_draw_buttons(lab, st.hold ? 1u << UI_OPT3 : 0);
 }
 
 static void redraw_chrome(void)
 {
-    display_fill(0, STATUS_Y, DISPLAY_W, 16, COLOR_BLACK);
+    display_fill(0, STATUS_Y, COLS, 16, COLOR_BLACK);
+    display_fill(0, AXIS_Y, COLS, 8, COLOR_BLACK);
     draw_axis();
     draw_buttons();
 }
@@ -353,7 +340,7 @@ static void enter_pan(void)
     settings_set(SET_LAST_BAND, (uint8_t)st.band);
     if (!view_valid()) view_reset();
     build_plan();
-    for (int c = 0; c < DISPLAY_W; c++) s_hold[c] = INT16_MIN;
+    for (int c = 0; c < COLS; c++) s_hold[c] = INT16_MIN;
     clear_traces();
     redraw_chrome();
     ESP_LOGI(TAG, "panorama %s view %ld-%ld kHz (x%d), avg %u", BANDS[st.band].name, (long)st.vlo, (long)st.vhi,
@@ -441,7 +428,7 @@ bool scanner_pan(int band_idx, int avg_idx)
 
 bool scanner_hold_reset(void)
 {
-    for (int c = 0; c < DISPLAY_W; c++) s_hold[c] = INT16_MIN;
+    for (int c = 0; c < COLS; c++) s_hold[c] = INT16_MIN;
     return true;
 }
 
@@ -449,9 +436,9 @@ bool scanner_hold_reset(void)
 static int32_t x_to_khz(int x)
 {
     if (st.mode == MODE_PAN) {
-        return st.vlo + (int32_t)((int64_t)(2 * x + 1) * (st.vhi - st.vlo) / (2 * DISPLAY_W));
+        return st.vlo + (int32_t)((int64_t)(2 * x + 1) * (st.vhi - st.vlo) / (2 * COLS));
     }
-    return (int32_t)st.mhz * 1000 + (int32_t)((int64_t)(2 * x + 1 - DISPLAY_W) * RATE_MSPS[st.rate] * 1000 / (2 * DISPLAY_W));
+    return (int32_t)st.mhz * 1000 + (int32_t)((int64_t)(2 * x + 1 - COLS) * RATE_MSPS[st.rate] * 1000 / (2 * COLS));
 }
 
 static int peak_column(bool skip_centre);
@@ -463,6 +450,10 @@ static void on_menu_tap(int x, int y)
     case MENU_GO_LIVE: enter_live(st.mhz); break;
     case MENU_GO_PAN: enter_pan(); break;
     case MENU_GO_FIND: enter_find(find_default_khz()); break;
+    case MENU_DO_ORIENT:
+        orient_set_landscape(!orient_landscape());
+        menu_show(MENU_SETTINGS, find_default_khz());
+        break;
     case MENU_DO_FLIP:
         orient_toggle_flip();
         menu_show(MENU_SETTINGS, find_default_khz());
@@ -484,55 +475,68 @@ static void on_tap(int x, int y)
         return;
     }
     if (st.mode == MODE_FIND) {
-        if (!find_tap(x, y)) leave_find();
+        const find_tap_t r = find_tap(x, y);
+        if (r == FIND_BACK) leave_find();
+        else if (r == FIND_MENU) enter_menu(MENU_HOME);
         return;
     }
-    if (y >= BTN_Y) {
-        int col = x / BTN_W, row = (y - BTN_Y) / BTN_H;
-        if (col >= BTN_COLS) col = BTN_COLS - 1;
-        if (row >= BTN_ROWS) row = BTN_ROWS - 1;
-        const int i = row * BTN_COLS + col;
-        if (i == 6) {
-            const int32_t khz = x_to_khz(peak_column(st.mode == MODE_LIVE));
-            enter_find(rx_ok_khz(khz) ? khz : find_default_khz());
-            return;
-        }
-        if (i == 7) {
-            enter_menu(MENU_HOME);
-            return;
-        }
-        if (st.mode == MODE_LIVE) {
-            switch (i) {
-            case 0: retune(st.mhz - STEPS[st.step]); break;
-            case 1: retune(st.mhz + STEPS[st.step]); break;
-            case 2: st.step = (st.step + 1) % (int)sizeof STEPS; break;
-            case 3: st.rate = (st.rate + 1) % (int)sizeof RATE_DIV; draw_axis(); break;
-            case 4: st.avg = (st.avg + 1) % (int)sizeof AVGS; break;
-            case 5: enter_pan(); return;
+    const int b = ui_button_at(x, y);
+    if (b >= 0) {
+        const bool live = st.mode == MODE_LIVE;
+        const int32_t span = st.vhi - st.vlo, centre = (st.vlo + st.vhi) / 2;
+        switch (b) {
+        case UI_MENU: enter_menu(MENU_HOME); return;
+        case UI_LEFT:
+        case UI_RIGHT: {
+            const int dir = b == UI_LEFT ? -1 : 1;
+            if (live) {
+                retune((uint32_t)((int32_t)st.mhz + dir * STEPS[st.step]));
+            } else if (span < band_hi_khz() - band_lo_khz()) {
+                view_set(centre + dir * span / 2, span);
+                enter_pan();
+                return;
             }
-        } else {
-            switch (i) {
-            case 0:
+            break;
+        }
+        case UI_MINUS:
+        case UI_PLUS: {
+            const int dir = b == UI_PLUS ? 1 : -1;   // + zooms in
+            if (live) {
+                const int r = st.rate + dir;          // the rate table runs 80 -> 4 MS/s
+                if (r >= 0 && r < (int)sizeof RATE_DIV) {
+                    st.rate = r;
+                    draw_axis();
+                }
+            } else {
+                pan_zoom(dir, centre);
+                return;
+            }
+            break;
+        }
+        case UI_OPT1:
+            if (live) {
+                st.step = (st.step + 1) % (int)sizeof STEPS;
+            } else {
                 st.band = (st.band + 1) % (int)(sizeof BANDS / sizeof BANDS[0]);
                 view_reset();
                 enter_pan();
                 return;
-            case 3: pan_zoom(-1, (st.vlo + st.vhi) / 2); return;
-            case 4: pan_zoom(+1, (st.vlo + st.vhi) / 2); return;
-            case 1: st.pavg = (st.pavg + 1) % (int)sizeof PAN_AVGS; break;
-            case 2:
-                st.hold = !st.hold;
-                for (int c = 0; c < DISPLAY_W; c++) s_hold[c] = INT16_MIN;
-                break;
-            case 5: enter_live(st.mhz); return;
-            default: return;
             }
+            break;
+        case UI_OPT2:
+            if (live) st.avg = (st.avg + 1) % (int)sizeof AVGS;
+            else st.pavg = (st.pavg + 1) % (int)sizeof PAN_AVGS;
+            break;
+        case UI_OPT3:
+            st.hold = !st.hold;
+            for (int c = 0; c < COLS; c++) s_hold[c] = INT16_MIN;
+            break;
         }
         draw_buttons();
-    } else if (y >= SPEC_Y) {
+    } else if (ui_in_plot(x, y)) {
         if (st.mode == MODE_LIVE) {
             // centre on the tapped frequency (nearest MHz)
-            const int32_t off10 = (x - DISPLAY_W / 2) * RATE_MSPS[st.rate] * 10 / DISPLAY_W;
+            const int32_t off10 = (x - COLS / 2) * RATE_MSPS[st.rate] * 10 / COLS;
             const int32_t mhz = (int32_t)st.mhz + (off10 >= 0 ? (off10 + 5) / 10 : (off10 - 5) / 10);
             if (mhz != (int32_t)st.mhz) retune((uint32_t)mhz);
         } else {
@@ -551,10 +555,10 @@ static void on_drag(int dx)
     if (st.mode == MODE_PAN) {
         const int32_t span = st.vhi - st.vlo;
         if (span >= band_hi_khz() - band_lo_khz()) return;   // whole band: nothing to move
-        view_set((st.vlo + st.vhi) / 2 - (int32_t)((int64_t)dx * span / DISPLAY_W), span);
+        view_set((st.vlo + st.vhi) / 2 - (int32_t)((int64_t)dx * span / COLS), span);
         enter_pan();
     } else if (st.mode == MODE_LIVE) {
-        const int32_t mhz = (int32_t)st.mhz - dx * RATE_MSPS[st.rate] / DISPLAY_W;
+        const int32_t mhz = (int32_t)st.mhz - dx * RATE_MSPS[st.rate] / COLS;
         if (mhz != (int32_t)st.mhz) retune((uint32_t)mhz);
     }
 }
@@ -591,7 +595,7 @@ typedef struct {
     int16_t val[PAN_CAND];        // last value, dB*10
 } pan_col_t;
 
-static pan_col_t *s_plan;                   // DISPLAY_W columns (PSRAM)
+static pan_col_t *s_plan;                   // COLS columns (PSRAM)
 static int32_t *s_plan_lo;                  // PAN_MAX_LO LO frequencies, kHz
 static int16_t *s_plan_c0, *s_plan_c1;      // per LO: first and last column it serves
 static uint8_t *s_plan_idle;                // per LO: highest per-capture minimum AGC gain index (idle gain)
@@ -618,18 +622,18 @@ static void build_plan(void)
         los[n++] = lo;
     }
     s_pan_log2n = 5;
-    const int32_t colw = span / DISPLAY_W;
+    const int32_t colw = span / COLS;
     while (s_pan_log2n < 9 && (PAN_FS_KHZ >> s_pan_log2n) * 4 > colw) s_pan_log2n++;
     if (s_pan_force_log2n) s_pan_log2n = s_pan_force_log2n;
     s_pan_blocks_mul = (1 << s_pan_log2n) >= 256 ? 1 : 256 >> s_pan_log2n;
     const int N = 1 << s_pan_log2n;
     bool used[PAN_MAX_LO] = { 0 };
-    for (int c = 0; c < DISPLAY_W; c++) {
+    for (int c = 0; c < COLS; c++) {
         pan_col_t *p = &s_plan[c];
         memset(p, 0, sizeof *p);
         p->n = 0;
-        const int32_t e0 = f0 + (int32_t)((int64_t)c * span / DISPLAY_W);
-        const int32_t e1 = f0 + (int32_t)((int64_t)(c + 1) * span / DISPLAY_W);
+        const int32_t e0 = f0 + (int32_t)((int64_t)c * span / COLS);
+        const int32_t e1 = f0 + (int32_t)((int64_t)(c + 1) * span / COLS);
         const int32_t fc = (e0 + e1) / 2;
         if (!rx_ok_khz(fc)) continue;
         int32_t dist[PAN_CAND];
@@ -679,13 +683,13 @@ static void build_plan(void)
         if (!used[i]) continue;
         remap[i] = (uint8_t)s_plan_n;
         s_plan_lo[s_plan_n] = los[i];
-        s_plan_c0[s_plan_n] = DISPLAY_W;
+        s_plan_c0[s_plan_n] = COLS;
         s_plan_c1[s_plan_n] = -1;
         s_plan_idle[s_plan_n] = 0;
         s_plan_n++;
     }
     int single = 0;
-    for (int c = 0; c < DISPLAY_W; c++) {
+    for (int c = 0; c < COLS; c++) {
         pan_col_t *p = &s_plan[c];
         if (p->n == 1) single++;
         for (int j = 0; j < p->n; j++) {
@@ -758,7 +762,7 @@ static void pan_sweep(pan_times_t *pt)
         if (((i + 1) & 15) == 0) vTaskDelay(1);   // single core: long bands must still yield
     }
     // choose a source per column
-    for (int c = 0; c < DISPLAY_W; c++) {
+    for (int c = 0; c < COLS; c++) {
         pan_col_t *p = &s_plan[c];
         if (!p->n) {
             s_valid[c] = false;
@@ -790,7 +794,7 @@ static int cmp_i16(const void *a, const void *b)
 static int16_t columns_floor(void)
 {
     int n = 0;
-    for (int c = 0; c < DISPLAY_W; c++) if (s_valid[c]) s_sort[n++] = s_col[c];
+    for (int c = 0; c < COLS; c++) if (s_valid[c]) s_sort[n++] = s_col[c];
     if (!n) return s_floor;
     qsort(s_sort, n, sizeof s_sort[0], cmp_i16);
     return s_sort[n / 2];
@@ -809,9 +813,9 @@ static void update_floor(int16_t fl)
 static int peak_column(bool skip_centre)
 {
     int pk = -1;
-    for (int c = 0; c < DISPLAY_W; c++) {
+    for (int c = 0; c < COLS; c++) {
         if (!s_valid[c]) continue;
-        if (skip_centre && c >= DISPLAY_W / 2 - 1 && c <= DISPLAY_W / 2 + 1) continue;   // the DC column
+        if (skip_centre && c >= COLS / 2 - 1 && c <= COLS / 2 + 1) continue;   // the DC column
         if (pk < 0 || s_col[c] > s_col[pk]) pk = c;
     }
     return pk < 0 ? 0 : pk;
@@ -820,7 +824,7 @@ static int peak_column(bool skip_centre)
 static void draw_frame(void)
 {
     push_waterfall_line();
-    display_render(0, SPEC_Y, DISPLAY_W, SPEC_H, spec_row, NULL);
+    display_render(0, SPEC_Y, COLS, SPEC_H, spec_row, NULL);
 }
 
 void scanner_dump(void)
@@ -828,10 +832,10 @@ void scanner_dump(void)
     // host bench: band edges, floor, then per-column current and peak-hold values (dB*10, 'x' = no data)
     printf("@PAN mode=%s lo=%ld hi=%ld lo_khz=%ld hi_khz=%ld zoom=%d cols=%d floor=%d retunes=%lu\n",
            st.mode == MODE_PAN ? "pan" : "live", (long)(st.vlo / 1000), (long)(st.vhi / 1000), (long)st.vlo,
-           (long)st.vhi, view_zoom(), DISPLAY_W, s_floor, (unsigned long)s_retunes);
+           (long)st.vhi, view_zoom(), COLS, s_floor, (unsigned long)s_retunes);
     for (int pass = 0; pass < 2; pass++) {
         printf(pass ? "@HOLD" : "@COL");
-        for (int c = 0; c < DISPLAY_W; c++) {
+        for (int c = 0; c < COLS; c++) {
             if (!s_valid[c]) printf(" x");
             else printf(" %d", pass ? s_hold[c] : s_col[c]);
         }
@@ -840,7 +844,7 @@ void scanner_dump(void)
     if (st.mode == MODE_PAN) {
         // per column: chosen LO (MHz) and the floor of each candidate as LO:floor
         printf("@SEL");
-        for (int c = 0; c < DISPLAY_W; c++) {
+        for (int c = 0; c < COLS; c++) {
             const pan_col_t *p = &s_plan[c];
             if (!p->n) { printf(" x"); continue; }
             printf(" %ld", (long)(s_plan_lo[p->lo[p->sel]] / 1000));
@@ -855,17 +859,17 @@ void scanner_run(touch_cal_t *cal)
 {
     s_cal = cal;
     if (dsp_init() != ESP_OK) ESP_LOGE(TAG, "dsp: no memory");
-    s_line = heap_caps_calloc(DISPLAY_W, 2, MALLOC_CAP_DEFAULT);
-    s_plan = heap_caps_calloc(DISPLAY_W, sizeof s_plan[0], MALLOC_CAP_SPIRAM);
+    s_line = heap_caps_calloc(DISPLAY_MAX_W, 2, MALLOC_CAP_DEFAULT);
+    s_plan = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_plan[0], MALLOC_CAP_SPIRAM);
     s_plan_lo = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_lo[0], MALLOC_CAP_SPIRAM);
     s_plan_c0 = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_c0[0], MALLOC_CAP_SPIRAM);
     s_plan_c1 = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_c1[0], MALLOC_CAP_SPIRAM);
     s_plan_idle = heap_caps_calloc(PAN_MAX_LO, 1, MALLOC_CAP_SPIRAM);
-    s_sort = heap_caps_malloc(DISPLAY_W * sizeof s_sort[0], MALLOC_CAP_DEFAULT);
+    s_sort = heap_caps_malloc(DISPLAY_MAX_W * sizeof s_sort[0], MALLOC_CAP_DEFAULT);
     s_db = dsp_work_db();
-    s_col = heap_caps_calloc(DISPLAY_W, sizeof s_col[0], MALLOC_CAP_INTERNAL);
-    s_hold = heap_caps_calloc(DISPLAY_W, sizeof s_hold[0], MALLOC_CAP_INTERNAL);
-    s_valid = heap_caps_calloc(DISPLAY_W, sizeof s_valid[0], MALLOC_CAP_INTERNAL);
+    s_col = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_col[0], MALLOC_CAP_INTERNAL);
+    s_hold = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_hold[0], MALLOC_CAP_INTERNAL);
+    s_valid = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_valid[0], MALLOC_CAP_INTERNAL);
     s_pal = heap_caps_calloc(256, sizeof s_pal[0], MALLOC_CAP_INTERNAL);
     if (!s_db || !s_col || !s_hold || !s_valid || !s_pal || !s_line || !s_plan || !s_plan_lo || !s_plan_c0 || !s_plan_c1 || !s_plan_idle || !s_sort) {
         ESP_LOGE(TAG, "scanner: no memory");
@@ -907,7 +911,7 @@ void scanner_run(touch_cal_t *cal)
             const int64_t tn = esp_timer_get_time();
             if (t.pressed && !was_pressed) {
                 touch_cal_map(cal, &t, &press_x, &press_y);
-                if (st.mode == MODE_FIND || st.mode == MODE_MENU || press_y >= BTN_Y || press_y < SPEC_Y) {
+                if (st.mode == MODE_FIND || st.mode == MODE_MENU || !ui_in_plot(press_x, press_y)) {
                     on_tap(press_x, press_y);
                     press_pending = false;
                 } else {
@@ -1034,8 +1038,8 @@ void scanner_run(touch_cal_t *cal)
             pan_sweep(&pt);
             t2 = esp_timer_get_time();
             update_floor(columns_floor());
-            for (int c = 0; c < DISPLAY_W; c++) if (s_valid[c] && s_col[c] > s_hold[c]) s_hold[c] = s_col[c];
         }
+        for (int c = 0; c < COLS; c++) if (s_valid[c] && s_col[c] > s_hold[c]) s_hold[c] = s_col[c];
 
         // ---- draw ----
         draw_frame();
@@ -1045,7 +1049,7 @@ void scanner_run(touch_cal_t *cal)
         // two 40-character lines
         if (st.mode == MODE_LIVE) {
             fmt_mhz10(pkf, sizeof pkf,
-                      (int32_t)st.mhz * 10 + (pk - DISPLAY_W / 2) * RATE_MSPS[st.rate] * 10 / DISPLAY_W);
+                      (int32_t)st.mhz * 10 + (pk - COLS / 2) * RATE_MSPS[st.rate] * 10 / COLS);
             snprintf(status, sizeof status, "LIVE %4lu MHZ %2u MS/S A%-2u %4d.%d FPS",
                      (unsigned long)st.mhz, RATE_MSPS[st.rate], AVGS[st.avg], fps10 / 10, fps10 % 10);
         } else {

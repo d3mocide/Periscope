@@ -4,6 +4,53 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-25 — Portrait and landscape; nav buttons
+
+**Why:** Will asked for both orientations, and for the mode buttons to go:
+modes are switched from MENU, and the controls become a universal `< - + >`.
+
+**What:**
+- New `ui.c/h`: one layout table per orientation (plot width, status,
+  spectrum, axis and waterfall rects, 8 buttons). Scanner, Find, menu and boot
+  screens size themselves from it; `DISPLAY_W/H` are now runtime values.
+  - Portrait: plot 240 wide; options + MENU row at y 272, nav row at y 296.
+  - Landscape: plot 256 wide; a 64 px button column on the right
+    (`< >`, `- +`, three options, MENU).
+- Buttons, all modes: `<` `-` `+` `>`, three options, MENU.
+  - Live: `< >` retune by the step, `- +` change the rate (+ = narrower);
+    options STEP / AVG / HOLD (hold now works in live too).
+  - Pan: `< >` move the view by half a span, `- +` zoom; options BAND / AVG /
+    HOLD.
+  - Find: `< >` move the target by half the BW, `- +` widen/narrow the BW;
+    options TONE / PKCLR / BACK.
+  - The PAN/LIVE/FIND buttons are gone. Find is opened by a long press or the
+    menu.
+- Settings → SCREEN switches PORTRAIT / LANDSCAPE (saved, NVS `orient_land`);
+  TURN 180 still works in both. Landscape is swap-XY + mirror, USB on the
+  right. Touch maps through the same calibration (landscape x = portrait y,
+  y = 239 − portrait x). The calibration run always fits upright portrait.
+- Landscape waterfall: the panel's hardware scroll runs along the wrong axis
+  there, so rows go into a PSRAM ring (150 KB) and the area is redrawn in
+  software. The first version redrew every frame and cost about 19 ms per
+  frame (live 40 → 22 fps, Find 66 → 28). Now every row is still stored, but
+  the redraw runs at most every 80 ms.
+
+**Bench** (injected taps; every button checked in both orientations):
+
+| | Portrait | Landscape (every-frame redraw) | Landscape (80 ms) |
+|---|---|---|---|
+| Live 20 MS/s fps | 39.9 | 22.1 | 31.6 |
+| Find fps | 66 | 28 | 51 |
+| Pan 5G whole band, sweeps/s | 5.8 | 5.2 | 5.2 |
+| Pan 5G 400 MHz | 8.1–8.6 | 7.0–7.5 | — |
+| Pan 2.4W whole band | — | — | 6.5 |
+
+Internal heap free after boot unchanged at 65.6 KB; `_bss_end` 0x4081e3d8.
+Still needs Will's eye: how both layouts look, and touch accuracy in
+landscape on real presses (only injected taps tested).
+
+---
+
 ## 2026-12-25 — Panorama zoom and drag
 
 **Why:** Will: the whole band at once is a good overview but hard to use.

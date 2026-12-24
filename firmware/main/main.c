@@ -54,7 +54,7 @@ static esp_err_t spi_bus_up(void)
         .miso_io_num = PIN_SPI_MISO,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = DISPLAY_W * 16 * 2 + 8,
+        .max_transfer_sz = PANEL_W * 16 * 2 + 8,
     };
     return spi_bus_initialize(PIN_SPI_HOST, &bus, SPI_DMA_CH_AUTO);
 }

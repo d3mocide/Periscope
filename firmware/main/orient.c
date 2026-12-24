@@ -15,9 +15,10 @@ static const char *TAG = "orient";
 #define NVS_NS     "periscope"
 #define KEY_UP     "orient_up"    // panel variant that is upright (USB at the bottom)
 #define KEY_FLIP   "orient_flip"  // user turned the screen 180 degrees
+#define KEY_LAND   "orient_land"  // landscape (USB on the right)
 
 static uint8_t s_up = 0xff;   // 0xff = not known yet
-static uint8_t s_flip;
+static uint8_t s_flip, s_land;
 
 static uint8_t get_u8(const char *key, uint8_t dflt)
 {
@@ -43,22 +44,37 @@ static void set_u8(const char *key, uint8_t v)
 static void apply(void)
 {
     const int up = s_up == 0xff ? 0 : s_up;
-    display_set_variant(up ^ s_flip);
-    touch_cal_set_rot180(s_flip);
+    display_set_mode(s_land, up ^ s_flip);
+    touch_cal_set_orientation(s_land, s_flip);
 }
 
 void orient_init(void)
 {
     s_up = get_u8(KEY_UP, 0xff);
     s_flip = get_u8(KEY_FLIP, 0) ? 1 : 0;
+    s_land = get_u8(KEY_LAND, 0) ? 1 : 0;
     if (s_up != 0xff) s_up &= 1;
     apply();
-    ESP_LOGI(TAG, "upright variant %s, flipped %d", s_up == 0xff ? "unknown" : (s_up ? "1" : "0"), s_flip);
+    ESP_LOGI(TAG, "upright variant %s, flipped %d, %s", s_up == 0xff ? "unknown" : (s_up ? "1" : "0"), s_flip,
+             s_land ? "landscape" : "portrait");
 }
 
 bool orient_flipped(void)
 {
     return s_flip;
+}
+
+bool orient_landscape(void)
+{
+    return s_land;
+}
+
+void orient_set_landscape(bool on)
+{
+    s_land = on ? 1 : 0;
+    set_u8(KEY_LAND, s_land);
+    apply();
+    ESP_LOGI(TAG, "%s", s_land ? "landscape" : "portrait");
 }
 
 void orient_toggle_flip(void)
@@ -76,8 +92,8 @@ bool orient_check(const touch_cal_t *cal, int timeout_ms)
     // Show variant 0 and a box in the top-left quarter. The calibration maps
     // taps to upright coordinates, so a tap near the box means variant 0 is
     // upright; a tap near the opposite corner means variant 1 is.
-    display_set_variant(0);
-    touch_cal_set_rot180(false);
+    display_set_mode(false, 0);
+    touch_cal_set_orientation(false, false);
     const int bx = 40, by = 56, bw = 50, bh = 50;
     const int cx = bx + bw / 2, cy = by + bh / 2;
     display_fill(bx, by, bw, bh, COLOR_YELLOW);

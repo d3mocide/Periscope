@@ -18,3 +18,6 @@ bool orient_check(const touch_cal_t *cal, int timeout_ms);
 // Turns the screen 180 degrees and saves the choice.
 void orient_toggle_flip(void);
 bool orient_flipped(void);
+// Portrait (USB at the bottom) or landscape (USB on the right), saved.
+void orient_set_landscape(bool on);
+bool orient_landscape(void);
