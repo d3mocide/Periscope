@@ -60,6 +60,14 @@ emitters in the right places.
 
 - [ ] Classify emitters that aren't Wi-Fi or BLE by their shape: analog video
   carriers, frequency-hopping remote links, microwave ovens, CW/FM carriers.
+- [ ] **FPV drone detection** from spectrum snapshots, with no video decode
+  needed: analog video (a steady, wide FM carrier on a known FPV channel
+  table), digital video links (wide, steady OFDM blocks), and 2.4 GHz
+  control links (short hopping bursts). Upper 5.8 GHz channels need the
+  better 5 GHz tuning path (spec open question 4).
+
+**Gate:** a known analog FPV transmitter is flagged on its channel, and nothing
+is flagged when it's off (count the false alarms over a set time).
 
 ## Later
 
