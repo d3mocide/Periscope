@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 #include "capture.h"
@@ -130,6 +131,73 @@ static void cmd(char *line)
     } else if (!strcmp(argv[0], "rxon")) {
         capture_rx_on();
         printf("@OK rxon\n");
+    } else if (!strcmp(argv[0], "gain") && argc <= 2) {
+        // manual gain (spec 9.1): gain <0-127> forces, gain -1 = AGC, no argument = show
+        if (argc == 2 && capture_set_gain(atoi(argv[1])) != ESP_OK) {
+            printf("@ERR gain 0-127 or -1\n");
+            return;
+        }
+        uint32_t r = 0;
+        capture_read_reg(0x600a702cu, &r);
+        printf("@OK gain set=%d max=%u reg=%08lx\n", capture_gain(), capture_gain_max(), (unsigned long)r);
+    } else if (!strcmp(argv[0], "pwr") && argc >= 3) {
+        // bench (R-4, spec 7.1 A/B): pwr <mhz> <n> [div]. n captures of 2048 samples at one
+        // tune, one tick (10 ms) apart; per capture the mean power (DC removed) and the largest |I|,|Q|.
+        const uint32_t mhz = strtoul(argv[1], NULL, 0), div = argc > 3 ? strtoul(argv[3], NULL, 0) : 2;
+        int n = atoi(argv[2]);
+        if (n < 1 || n > 2000 || div > 7) { printf("@ERR pwr <mhz> <1-2000> [div]\n"); return; }
+        float *p = malloc(n * sizeof *p);
+        if (!p) { printf("@ERR pwr no memory\n"); return; }
+        int clip = 0, got = 0, gmn = 127, gmx = 0;
+        capture_lock();
+        const uint32_t prev = capture_tuned_mhz();
+        esp_err_t err = capture_tune(mhz);
+        vTaskDelay(pdMS_TO_TICKS(5));
+        for (int i = 0; i < n && err == ESP_OK; i++) {
+            const uint32_t *w;
+            cap_info_t info;
+            if (capture_snapshot_fast(div, 2048, &w, &info) != ESP_OK) continue;
+            int64_t si = 0, sq = 0, ss = 0;
+            int pk = 0;
+            for (int k = 0; k < 2048; k++) {
+                int vi = (int)(w[k] & 0x3ff), vq = (int)((w[k] >> 10) & 0x3ff);
+                vi = vi & 0x200 ? vi - 1024 : vi;
+                vq = vq & 0x200 ? vq - 1024 : vq;
+                si += vi; sq += vq; ss += vi * vi + vq * vq;
+                const int a = abs(vi) > abs(vq) ? abs(vi) : abs(vq);
+                if (a > pk) pk = a;
+                const int g = (w[k] >> 20) & 0x7f;
+                if (g < gmn) gmn = g;
+                if (g > gmx) gmx = g;
+            }
+            const double mi = si / 2048.0, mq = sq / 2048.0;
+            const double pw = ss / 2048.0 - mi * mi - mq * mq;
+            p[got++] = 10.0f * log10f(pw > 1e-3 ? (float)pw : 1e-3f);
+            if (pk >= 500) clip++;
+            vTaskDelay(1);
+        }
+        if (prev) capture_tune(prev);
+        capture_unlock();
+        if (!got) { free(p); printf("@ERR pwr no captures\n"); return; }
+        for (int i = 1; i < got; i++) {   // insertion sort: n is small
+            const float v = p[i];
+            int j = i - 1;
+            while (j >= 0 && p[j] > v) { p[j + 1] = p[j]; j--; }
+            p[j + 1] = v;
+        }
+#define PCT(q) p[(int)((got - 1) * (q) + 0.5f)]
+        printf("@OK pwr mhz=%lu n=%d gain=%d..%d p10=%.1f p50=%.1f p90=%.1f p99=%.1f max=%.1f clip=%d\n",
+               (unsigned long)mhz, got, gmn, gmx, PCT(0.10f), PCT(0.50f), PCT(0.90f), PCT(0.99f), p[got - 1], clip);
+#undef PCT
+        free(p);
+    } else if (!strcmp(argv[0], "pangain") && argc == 2) {
+        // panorama gain: pangain <0-127> forced, -1 = AGC
+        scanner_set_pan_gain(atoi(argv[1]));
+        printf("@OK pangain %d\n", atoi(argv[1]));
+    } else if (!strcmp(argv[0], "drvfix") && argc == 2) {
+        // bench A/B of the spec 7.1 driver-band step: drvfix <0|1>
+        capture_set_driver_fix(atoi(argv[1]) != 0);
+        printf("@OK drvfix %d chan=%u\n", atoi(argv[1]) != 0, capture_driver_channel());
     } else if (!strcmp(argv[0], "hold") && argc == 2) {
         capture_set_trigger_hold(strtoul(argv[1], NULL, 0));
         printf("@OK hold\n");
@@ -221,7 +289,7 @@ static void cmd(char *line)
     } else if (!strcmp(argv[0], "ping")) {
         printf("@OK pong mhz=%lu\n", (unsigned long)capture_tuned_mhz());
     } else {
-        printf("@ERR unknown: tune <mhz> | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | find <khz> | tap <x> <y> | tcap <mhz> <div> <n> [us] | heap | tasks | ping\n");
+        printf("@ERR unknown: tune <mhz> | gain [idx|-1] | drvfix <0|1> | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | find <khz> | tap <x> <y> | tcap <mhz> <div> <n> [us] | heap | tasks | ping\n");
     }
     fflush(stdout);
 }

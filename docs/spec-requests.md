@@ -274,6 +274,27 @@ other way.
     bench curve isn't good enough.
 - **Q2, bit 27:** undocumented in every source (§9.1). Keep the 7-bit mask.
 
+## Implementer bench results for §7.1, §9.1 and R-4 (2026-12-24)
+
+Not a request. Our measurements against the 1dcb58d spec update, one board.
+- **§9.1 manual gain works as written.** The forced index shows up in every
+  sample's gain field (bits 20-26), and one write with manual = 0 returns to
+  the AGC (82). Calibrated max (bits 8-14): 81 at 2.4 GHz, 83 at 5 GHz.
+- **R-4 Q1, dB per index.** A laptop AP on channel 165 at 1-2 m, broadcast at
+  the basic rate, `pwr` = mean power of 2048-sample captures, 90th percentile
+  of 200: index 10/20/30/40/50 → 11.1/20.1/28.5/39.1/49.8 dB, so about
+  **0.97 dB per index, linear over 10-50**. Above 50, that signal clips (|I| or
+  |Q| ≥ 500). With no signal, the floor sits at ADC noise up to about index
+  45 (2.4-2.7 dB). Above that it rises about 0.93 dB per index (index 60/80 →
+  10.3/28.8 dB).
+- **§7.1 not reproduced at 5825 MHz.** Same AP, forced index 20 and 40, driver
+  on channel 1 vs channel 140: 19.7 vs 19.8-20.1 dB and 38.9 vs 39.0-39.1 dB.
+  So no loss at 5825 on our build either way. Nothing above 5835 could be
+  checked with a signal (no legal source). The noise floor at forced 75 was
+  flat from 5600 to 5950 either way, but that doesn't prove the sensitivity.
+  The step stays in the firmware (channel 140 accepted, back to 1 for
+  2.4 GHz).
+
 ## Implementer bench notes for the spec (2026-12-24): LO-tied spurs
 
 Not a request, recorded because it's chip behaviour the spec doesn't cover yet.

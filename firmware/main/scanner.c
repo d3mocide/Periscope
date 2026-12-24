@@ -61,8 +61,10 @@ static const band_t BANDS[] = {
     { 5150, 5850, "5G" },
 };
 // Where the chip receives at all (spec section 7, measured on one C5 board).
+// The 5 GHz top moved from 5800 to 5850 on 2026-12-24: a laptop AP on
+// channel 165 (5815-5835 MHz) measured the same at forced gain 10-40 as below.
 // Columns outside are drawn as "no data" and no LO is spent on them.
-static const struct { uint16_t lo, hi; } RX_OK[] = { { 2200, 2650 }, { 5180, 5800 } };
+static const struct { uint16_t lo, hi; } RX_OK[] = { { 2200, 2650 }, { 5180, 5850 } };
 static const uint8_t PAN_AVGS[] = { 1, 2, 4, 8 };
 #define PAN_DIV        2        // 20 MS/s
 #define PAN_FS_KHZ     20000
@@ -420,9 +422,29 @@ static void retune(uint32_t mhz)
     draw_axis();
 }
 
+// Panorama runs at one forced gain (spec 9.1) so every LO is measured alike:
+// with the AGC a nearby transmitter pulls the gain down across the sweep. Bench
+// 2026-12-24, laptop AP on channel 165 at 1-2 m: +38 to +43 dB over "off" at
+// forced 55 against +7 to +12 dB with the AGC; samples clip from about 50 up
+// on that AP, and below about 45 the floor is ADC noise. Live and Find keep
+// the AGC. -1 = AGC in the panorama too (console pangain).
+static int s_pan_gain = 55;
+
+static void mode_gain(void)
+{
+    capture_set_gain(st.mode == MODE_PAN ? s_pan_gain : -1);
+}
+
+void scanner_set_pan_gain(int index)
+{
+    s_pan_gain = index < 0 ? -1 : index;
+    if (st.mode == MODE_PAN) mode_gain();
+}
+
 static void enter_live(uint32_t mhz)
 {
     st.mode = MODE_LIVE;
+    mode_gain();
     settings_set(SET_LAST_MODE, 0);
     clear_traces();
     redraw_chrome();
@@ -435,6 +457,7 @@ static void build_plan(void);
 static void enter_pan(void)
 {
     st.mode = MODE_PAN;
+    mode_gain();
     settings_set(SET_LAST_MODE, 1);
     settings_set(SET_LAST_BAND, (uint8_t)st.band);
     if (!view_valid()) view_reset();
@@ -471,6 +494,7 @@ static void enter_find(int32_t khz)
 {
     if (st.mode != MODE_FIND) st.find_from = st.mode;
     st.mode = MODE_FIND;
+    mode_gain();
     find_enter(khz);
 }
 
@@ -484,6 +508,7 @@ static void enter_menu(menu_screen_t screen)
 {
     if (st.mode == MODE_FIND) find_exit();
     st.mode = MODE_MENU;
+    mode_gain();
     st.paused = false;
     menu_show(screen, find_default_khz());
 }

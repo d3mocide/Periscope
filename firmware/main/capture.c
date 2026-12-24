@@ -112,17 +112,101 @@ void capture_rx_on(void)
     capture_unlock();
 }
 
+// ---- Driver band (spec section 7.1) ----
+// Tuning with phy_set_chanfreq alone loses about 20 dB above ~5.75 GHz. Putting
+// the Wi-Fi driver on a 5 GHz channel first (once per band change) fixes it.
+// In mode NULL + promiscuous the driver sends nothing; the channel change may
+// run the PHY's channel calibration (D-6).
+#define BAND_SPLIT_MHZ 3001            // phy_set_chanfreq's own 5 GHz threshold
+static bool s_drv_fix = true;          // bench A/B switch (console drvfix)
+static int8_t s_drv_band = -1;         // -1 unknown, 0 = 2.4 GHz, 1 = 5 GHz
+static uint8_t s_drv_chan;
+
+static void driver_band(bool five)
+{
+    if (s_drv_band == (int8_t)five) return;
+    static const uint8_t CH5[] = { 140, 36, 149 };   // spec: 140, else 36 or 149
+    esp_err_t err = ESP_FAIL;
+    uint8_t ch = 1;
+    for (size_t i = 0; i < (five ? sizeof CH5 : 1); i++) {
+        ch = five ? CH5[i] : 1;
+        err = esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+        if (err == ESP_OK) break;
+        ESP_LOGW(TAG, "driver channel %u refused: %s", ch, esp_err_to_name(err));
+    }
+    if (err != ESP_OK) return;   // stays unknown; tried again on the next tune
+    s_drv_band = five;
+    s_drv_chan = ch;
+    ESP_LOGI(TAG, "driver on channel %u (%s band)", ch, five ? "5 GHz" : "2.4 GHz");
+}
+
+// ---- Manual gain (spec section 9.1) ----
+#define REG_RX_GAIN      0x600a702cu   // index bits 24-31, manual bit 23, calibrated max bits 8-14
+#define RX_GAIN_MANUAL   (1u << 23)
+static int s_gain = -1;                // -1 = hardware AGC
+
+static uint8_t gain_max(void)
+{
+    const uint32_t m = (REG32(REG_RX_GAIN) >> 8) & 0x7f;
+    return m < 90 ? (uint8_t)m : 0;    // 0 = unknown (spec: trust only below 90)
+}
+
+// Force s_gain. Capture is stopped here: every caller holds the capture lock.
+static void gain_apply(void)
+{
+    if (s_gain < 0) return;
+    int g = s_gain;
+    const uint8_t mx = gain_max();
+    if (mx && g > mx) g = mx;
+    if (g > 127) g = 127;
+    const uint32_t v = (REG32(REG_RX_GAIN) & 0x00ffffffu & ~RX_GAIN_MANUAL) | ((uint32_t)g << 24);
+    REG32(REG_RX_GAIN) = v;                    // manual 0, index g
+    esp_rom_delay_us(2);
+    REG32(REG_RX_GAIN) = v | RX_GAIN_MANUAL;   // manual 1: a clean edge into the RX clock domain
+    esp_rom_delay_us(2);
+}
+
 static esp_err_t tune_impl(uint32_t mhz)
 {
     if (mhz < 2000 || mhz > 6000) return ESP_ERR_INVALID_ARG;
+    if (s_drv_fix) driver_band(mhz >= BAND_SPLIT_MHZ);
     phy_set_chanfreq(mhz, 0);
     phy_stop_tx_tone(1);
     phy_pbus_workmode();
     phy_pbus_xpd_tx_off();
     phy_pbus_xpd_rx_on(1);
     phy_set_rxclk_en(1);
+    gain_apply();   // spec 9.1: re-apply after every tune
     s_mhz = mhz;
     return ESP_OK;
+}
+
+esp_err_t capture_set_gain(int index)
+{
+    if (index > 127) return ESP_ERR_INVALID_ARG;
+    const int want = index < 0 ? -1 : index;
+    if (want == s_gain) return ESP_OK;   // mode changes call this often
+    capture_lock();
+    s_gain = want;
+    if (s_gain < 0) REG32(REG_RX_GAIN) &= ~RX_GAIN_MANUAL;   // back to the AGC: one write
+    else gain_apply();
+    capture_unlock();
+    ESP_LOGI(TAG, "gain %s%d (calibrated max %u)", s_gain < 0 ? "AGC " : "forced ", s_gain, gain_max());
+    return ESP_OK;
+}
+
+int capture_gain(void) { return s_gain; }
+uint8_t capture_gain_max(void) { return gain_max(); }
+uint8_t capture_driver_channel(void) { return s_drv_band < 0 ? 0 : s_drv_chan; }
+
+void capture_set_driver_fix(bool on)
+{
+    capture_lock();
+    s_drv_fix = on;
+    if (on) s_drv_band = -1;          // re-evaluate on the next tune
+    else driver_band(false);          // bench "off": driver back on channel 1, then left alone
+    if (s_mhz) tune_impl(s_mhz);
+    capture_unlock();
 }
 
 uint32_t capture_tuned_mhz(void)

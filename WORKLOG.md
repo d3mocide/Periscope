@@ -4,6 +4,52 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Spec 1dcb58d: 5 GHz driver step, manual gain, panorama to 5850
+
+**Why:** the spec author answered open questions 3 and 4 and R-4.
+
+**What:**
+- **Driver band step (§7.1)**, in `tune_impl`: on a band change,
+  `esp_wifi_set_channel(140)` (36, then 149 if refused) before 5 GHz tunes,
+  and channel 1 before 2.4 GHz tunes. Bench switch: `drvfix <0|1>`.
+- **Manual gain (§9.1):** `capture_set_gain()`, with the index in bits 24-31
+  and two writes for the manual bit 23, 2 µs apart. It is clamped to the
+  calibrated maximum (bits 8-14, trusted below 90) and re-applied after every
+  tune. Console `gain <idx|-1>`.
+- **Panorama uses a forced gain of 55**; Live and Find keep the AGC. Console
+  `pangain <idx|-1>`. The display scale follows the floor, so nothing else
+  changed.
+- **Panorama 5 GHz range** goes up to 5850 MHz (was 5800). That's 85 LOs, so
+  5.5 sweeps/s instead of 5.8.
+- New bench command `pwr <MHz> <n>`: capture power percentiles and a clip
+  count at one frequency.
+
+**Bench:**
+- Gain scale and the §7.1 A/B: see docs/spec-requests.md (0.97 dB per index;
+  no driver-step effect at 5825).
+- **Find has a blind spot for wide signals.** Its floor is the median across
+  the capture, so a 20 MHz signal that fills the capture raises its own floor
+  and the SNR collapses. A Wi-Fi AP at 1 m scored ~1% hits. Fix in P5:
+  measure the floor outside the target band, or at a fixed gain.
+- **Controlled emitter, channel 165, per-column 90th percentile, on minus
+  off, two cycles:**
+
+  | Panorama gain | Near 5825 | Elsewhere | Top six columns |
+  |---|---|---|---|
+  | forced 55 (default) | +45.1 / +44.1 dB | +0.4 / +0.9 dB | all 5814-5843 |
+  | AGC | +7.2 / +12.3 dB | +0.6 / +0.4 dB | mixed with 5329/5356 artefacts |
+
+  (Medians per column hardly moved, because the AP transmits about 28% of the
+  time.) **P3 gate met.**
+- **2.4 GHz panorama at forced 55 vs AGC:** busy channels are +6 to +9 dB over
+  the band median, against +0.6 to +2 dB with the AGC.
+- **Clipping at 2462 MHz** (nearest home AP): forced 55 clips 17% of captures,
+  60 clips 35%, and the AGC clips 37%. At 2412 MHz none clip at 55.
+- Live 49.9 fps, Find 65 fps, pan 2.4 22.5-23 sweeps/s. check_no_tx OK,
+  `_bss_end` 0x4081e360.
+
+---
+
 ## 2026-12-24 — Controlled-emitter test with a laptop AP
 
 **Why:** the P3 controlled-emitter check, run without a phone. The laptop's

@@ -46,5 +46,13 @@ esp_err_t capture_snapshot_fast(uint32_t divider, uint32_t count, const uint32_t
 // scanner). Recursive; every public capture_* call takes it itself.
 void capture_lock(void);
 void capture_unlock(void);
+// Manual gain (spec 9.1): index 0-127 forces it (clamped to the calibrated
+// maximum, re-applied after every tune); -1 returns to the hardware AGC.
+esp_err_t capture_set_gain(int index);
+int capture_gain(void);
+uint8_t capture_gain_max(void);          // 0 = unknown
+// Driver band step before 5 GHz tunes (spec 7.1). On by default; off is for A/B.
+void capture_set_driver_fix(bool on);
+uint8_t capture_driver_channel(void);    // 0 = not set yet
 // Read a 32-bit peripheral register (0x60000000-0x600FFFFF only).
 esp_err_t capture_read_reg(uint32_t addr, uint32_t *val);

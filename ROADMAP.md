@@ -74,7 +74,10 @@ emitters in the right places.
 
 *Status:* measured 11.1–26.6 sweeps/s over 2400–2500 MHz (avg 8 to 1,
 portrait build, WORKLOG 2026-12-24). The busy channels line up with the host's AP list at 2.4 and
-5 GHz. Still to do: a controlled emitter check (a phone hotspot) with Will.
+5 GHz. **Controlled emitter check passed 2026-12-24:** a laptop AP on channel
+165 showed +44 to +45 dB over "off" in two on/off cycles, all top columns at
+5814–5843 MHz. That is with the panorama at a forced gain (spec §9.1), and
+with the 5 GHz range widened to 5850 MHz (WORKLOG). **Gate met.**
 
 ## P4 — Find
 

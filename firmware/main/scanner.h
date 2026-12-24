@@ -22,6 +22,8 @@ bool scanner_find(int32_t khz);
 // Bench: forces the panorama FFT size (2^log2n points, 5-9; 0 = automatic).
 // Applies from the next plan (pan command or band change).
 void scanner_pan_fft(int log2n);
+// Panorama gain index (spec 9.1); -1 = hardware AGC. Default 55.
+void scanner_set_pan_gain(int index);
 
 // Bench: a tap at screen (x, y), handled like a touch press.
 bool scanner_tap(int x, int y);

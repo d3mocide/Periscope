@@ -146,6 +146,8 @@ Replies start with `@`.
 | `tune <MHz>`, `cap`, `best`, `tcap` | Tune and take raw captures |
 | `pandump`, `hold`, `holdclr` | Dump panorama columns; peak hold |
 | `tap <x> <y>`, `drag <dx>` | Inject touch for testing |
+| `gain <idx\|-1>`, `pangain <idx\|-1>` | Force the receive gain (or AGC); panorama gain |
+| `pwr <MHz> <n>` | Capture power percentiles and clip count at one frequency |
 | `heap`, `tasks` | Memory and task stack use |
 | `dsptest`, `panfft`, `rd`, `pp`, `rxon`, `ping` | Diagnostics |
 
