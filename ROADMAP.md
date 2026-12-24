@@ -21,12 +21,15 @@ and read back, and the pin table updated with bench tags. **Met 2026-12-23**
 
 ## P1 — Capture spike
 
-- [ ] Link-time reservation of bank 1, plus the static-section assert.
+- [x] Link-time reservation of bank 1, plus the static-section assert.
 - [ ] Radio bring-up and tuning (spec §7), and one snapshot through `adctrig`
   (spec §6). Sentinel fill to detect a short capture.
+  (2026-12-23: radio up and sentinel fill done. `adctrig` banned (it calls TX
+  helpers) and the direct register path doesn't start: blocked on spec requests
+  R-1 and R-2 in `docs/spec-requests.md`.)
 - [ ] Resolve spec open questions 1 and 2 on the bench.
 - [ ] Per-frequency DC calibration (spec §10) checked on our PHY library.
-- [ ] A check script that bans the transmit functions (spec §12) and fails
+- [x] A check script that bans the transmit functions (spec §12) and fails
   the build if one appears.
 
 **Gate:** a known signal at a known frequency shows up in a host plot of a

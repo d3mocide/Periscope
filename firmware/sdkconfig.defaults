@@ -11,3 +11,21 @@ CONFIG_FATFS_LFN_HEAP=y
 
 # Keep statics small from day one (bank-1 limit, see components/bank1_guard)
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# ---- P1 capture ----
+# No cert-test library: adctrig() calls phy_start_tx_tone_step and
+# trig_tx_frame (bench 2026-12-23), so we drive the dump registers directly.
+CONFIG_ESP_PHY_ENABLE_CERT_TEST=n
+
+# Console on the native USB port (the one we use), so the host can send commands.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Keep Wi-Fi code out of IRAM: statics must stay below bank 1.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_EXTRA_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=n
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
+CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n
+CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y

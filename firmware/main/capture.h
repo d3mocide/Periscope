@@ -1,0 +1,38 @@
+// Dump-engine capture (docs/c5-capture-mechanism.md). Receive-only.
+#pragma once
+
+#include <stdint.h>
+#include "esp_err.h"
+
+#define CAP_HALF_WORDS   16384          // one 64 KiB write window
+#define CAP_MAX_SAMPLES  16380          // spec section 2: keep 4 guard words
+
+typedef struct {
+    uint32_t mhz, divider, count;
+    uint32_t owner_before, owner_during, owner_after;
+    uint32_t ctrl_before, ctrl_after;
+    uint32_t mode_before, mode_after;
+    uint32_t lane_before, lane_after;
+    uint32_t call_us;                   // trigger to done (or timeout)
+    uint32_t pos_max;                   // highest live write position seen while polling
+    uint32_t done_bits;                 // ctrl bits 18/22 seen set (open question 1)
+    // sentinel scan of each 64 KiB half of bank 1
+    uint32_t changed[2], first[2], last[2];
+    int half;                           // half that holds the capture (-1: none)
+    uint64_t power;                     // sum of I^2 + Q^2 over the changed words
+} cap_info_t;
+
+// Wi-Fi start in mode NULL (no interface, nothing to send), PS off,
+// promiscuous on with an empty filter. Runs the PHY boot calibration (D-3).
+esp_err_t capture_radio_init(void);
+// Tune the LO (spec section 7). mode 0 only for now (see WORKLOG).
+esp_err_t capture_tune(uint32_t mhz);
+uint32_t capture_tuned_mhz(void);
+// One snapshot by driving the dump registers (spec section 3), into the upper
+// half of bank 1. half_out receives the whole 64 KiB half that holds the
+// capture (CAP_HALF_WORDS words). Lane select is left as found (open question 2).
+esp_err_t capture_snapshot(uint32_t divider, uint32_t count, uint32_t *half_out, cap_info_t *info);
+// Read a 32-bit peripheral register (0x60000000-0x600FFFFF only).
+// Bench knob: how long the trigger bit stays high (us, max 1000).
+void capture_set_trigger_hold(uint32_t us);
+esp_err_t capture_read_reg(uint32_t addr, uint32_t *val);

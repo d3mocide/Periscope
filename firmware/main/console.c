@@ -1,0 +1,137 @@
+#include "console.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "capture.h"
+#include "display.h"
+
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+#include "esp_check.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_rom_crc.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+static const char *TAG = "console";
+static uint32_t *s_buf, *s_best;   // PSRAM, CAP_HALF_WORDS each
+
+static void show(const char *msg)
+{
+    char line[54];
+    snprintf(line, sizeof line, "%-53.53s", msg);
+    display_text(2, 226, line, COLOR_GREY, COLOR_BLACK, 1);
+}
+
+static void dump(const cap_info_t *in, const uint32_t *words)
+{
+    printf("@CAP mhz=%lu div=%lu count=%lu half=%d changed0=%lu first0=%lu last0=%lu "
+           "changed1=%lu first1=%lu last1=%lu power=%llu call_us=%lu done_bits=%08lx pos_max=%lu "
+           "owner=%08lx/%08lx/%08lx ctrl=%08lx/%08lx mode=%08lx/%08lx lane=%08lx/%08lx words=%d\n",
+           in->mhz, in->divider, in->count, in->half,
+           in->changed[0], in->first[0], in->last[0], in->changed[1], in->first[1], in->last[1],
+           (unsigned long long)in->power, in->call_us, in->done_bits, in->pos_max,
+           in->owner_before, in->owner_during, in->owner_after,
+           in->ctrl_before, in->ctrl_after, in->mode_before, in->mode_after,
+           in->lane_before, in->lane_after, CAP_HALF_WORDS);
+    const uint8_t *b = (const uint8_t *)words;
+    char line[4 + 128 + 2];
+    static const char hx[] = "0123456789abcdef";
+    for (int off = 0; off < CAP_HALF_WORDS * 4; off += 64) {
+        memcpy(line, "@HX ", 4);
+        for (int i = 0; i < 64; i++) {
+            line[4 + 2 * i] = hx[b[off + i] >> 4];
+            line[5 + 2 * i] = hx[b[off + i] & 15];
+        }
+        line[132] = '\n';
+        line[133] = 0;
+        fputs(line, stdout);
+    }
+    printf("@END crc32=%08lx\n", (unsigned long)esp_rom_crc32_le(0, b, CAP_HALF_WORDS * 4));
+    fflush(stdout);
+}
+
+static void cmd(char *line)
+{
+    char *argv[6] = { 0 };
+    int argc = 0;
+    for (char *t = strtok(line, " \t\r\n"); t && argc < 6; t = strtok(NULL, " \t\r\n")) argv[argc++] = t;
+    if (argc == 0) return;
+
+    if (!strcmp(argv[0], "tune") && argc == 2) {
+        esp_err_t err = capture_tune(strtoul(argv[1], NULL, 0));
+        printf("@OK tune %s mhz=%lu\n", esp_err_to_name(err), (unsigned long)capture_tuned_mhz());
+    } else if ((!strcmp(argv[0], "cap") || !strcmp(argv[0], "best")) && argc >= 3) {
+        uint32_t div = strtoul(argv[1], NULL, 0), n = strtoul(argv[2], NULL, 0);
+        int tries = (!strcmp(argv[0], "best") && argc >= 4) ? atoi(argv[3]) : 1;
+        if (tries < 1) tries = 1;
+        cap_info_t info, best = { 0 };
+        esp_err_t err = ESP_FAIL;
+        bool have = false;
+        for (int i = 0; i < tries; i++) {
+            err = capture_snapshot(div, n, s_buf, &info);
+            if (err != ESP_OK) break;   // dump below shows the evidence
+            if (!have || info.power > best.power) {
+                best = info;
+                memcpy(s_best, s_buf, CAP_HALF_WORDS * 4);
+                have = true;
+            }
+            if ((i & 7) == 7) vTaskDelay(1);   // single core: let others run
+        }
+        if (!have) {
+            dump(&info, s_buf);   // still send it: the sentinel scan is the evidence
+            printf("@ERR cap %s\n", esp_err_to_name(err));
+            return;
+        }
+        dump(&best, s_best);
+        char msg[60];
+        snprintf(msg, sizeof msg, "CAP %luMHZ DIV%lu N%lu HALF%d CHG%lu %luUS", best.mhz, best.divider,
+                 best.count, best.half, best.changed[best.half], best.call_us);
+        show(msg);
+    } else if (!strcmp(argv[0], "rd") && argc == 2) {
+        uint32_t a = strtoul(argv[1], NULL, 16), v = 0;
+        esp_err_t err = capture_read_reg(a, &v);
+        printf("@OK rd %08lx=%08lx %s\n", (unsigned long)a, (unsigned long)v, esp_err_to_name(err));
+    } else if (!strcmp(argv[0], "hold") && argc == 2) {
+        capture_set_trigger_hold(strtoul(argv[1], NULL, 0));
+        printf("@OK hold\n");
+    } else if (!strcmp(argv[0], "ping")) {
+        printf("@OK pong mhz=%lu\n", (unsigned long)capture_tuned_mhz());
+    } else {
+        printf("@ERR unknown: tune <mhz> | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | ping\n");
+    }
+    fflush(stdout);
+}
+
+static void console_task(void *arg)
+{
+    char line[96];
+    for (;;) {
+        if (fgets(line, sizeof line, stdin)) {
+            cmd(line);
+        } else {
+            clearerr(stdin);
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+    }
+}
+
+esp_err_t console_start(void)
+{
+    s_buf = heap_caps_malloc(CAP_HALF_WORDS * 4, MALLOC_CAP_SPIRAM);
+    s_best = heap_caps_malloc(CAP_HALF_WORDS * 4, MALLOC_CAP_SPIRAM);
+    ESP_RETURN_ON_FALSE(s_buf && s_best, ESP_ERR_NO_MEM, TAG, "psram");
+
+    usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    cfg.tx_buffer_size = 4096;
+    cfg.rx_buffer_size = 512;
+    ESP_RETURN_ON_ERROR(usb_serial_jtag_driver_install(&cfg), TAG, "usj driver");
+    usb_serial_jtag_vfs_use_driver();
+    setvbuf(stdin, NULL, _IONBF, 0);
+
+    BaseType_t ok = xTaskCreate(console_task, "console", 6144, NULL, 3, NULL);
+    return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+}

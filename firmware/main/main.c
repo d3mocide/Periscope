@@ -4,6 +4,8 @@
 
 #include "board_pins.h"
 #include "bus_lock.h"
+#include "capture.h"
+#include "console.h"
 #include "display.h"
 #include "extras.h"
 #include "sdcard.h"
@@ -171,6 +173,18 @@ void app_main(void)
     show_i2c(i2c_found, i2c_n);
     ESP_LOGI(TAG, "extras: speaker=%s led=%s i2c_devices=%d",
              esp_err_to_name(spk_err), esp_err_to_name(led_err), i2c_n);
+
+    // P1: radio up for capture (boot calibration happens here, D-3), then host console.
+    esp_err_t radio_err = capture_radio_init();
+    if (radio_err == ESP_OK) radio_err = capture_tune(2437);
+    display_text(160, 140, radio_err == ESP_OK ? "RADIO OK" : "RADIO ERR",
+                 radio_err == ESP_OK ? COLOR_GREEN : COLOR_RED, COLOR_BLACK, 2);
+    esp_err_t con_err = console_start();
+    ESP_LOGI(TAG, "radio=%s console=%s, heap: internal free %u (largest %u), psram free %u",
+             esp_err_to_name(radio_err), esp_err_to_name(con_err),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
     ESP_LOGI(TAG, "P0 result: display=%s touch=%s sd_mount=%s sd_rw=%s",
              esp_err_to_name(disp_err), esp_err_to_name(touch_err),

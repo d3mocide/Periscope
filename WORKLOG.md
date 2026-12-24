@@ -4,6 +4,49 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-23 — P1 capture spike: infrastructure done, capture blocked on the spec
+
+**Done (bench-verified where noted):**
+- **Bank 1 reserved from the heap** (`components/bank1_guard/bank1_reserve.c`,
+  linked `WHOLE_ARCHIVE` so the table entry can't be dropped). `heap_init`
+  now lists internal RAM at `0x4081D360` (11 KiB) then `0x40840000`: nothing
+  in `0x40820000`–`0x4083FFFF`. `[bench]`
+- **Transmit ban** (`tools/check_no_tx.py`, POST_BUILD): fails the build if
+  any of 19 banned symbols is in the ELF, or if our sources call a tone /
+  `esp_phy_*` function. Negative test: a live call to `esp_phy_tx_contin_en`
+  failed the build. (A first negative test with an unreferenced pointer
+  proved nothing: gc dropped it before the check.) `phy_start_tx_tone_step`
+  can't be banned by presence: stock `phy_tx_cal`, `phy_rx_cal`, `phy_pwdet`
+  (the D-3 boot calibration) link it.
+- **Radio up** per spec §7: Wi-Fi mode NULL (no interface), RAM storage, PS
+  off, promiscuous with filter 0. Boot log: `mode : null`, sniffer on. First
+  boot did a full calibration (no saved data). `[bench]`
+- **Console** on native USB (`tune`, `cap`, `best`, `rd`, `hold`, `ping`) and
+  host tool `tools/periscope_cap.py` (CRC-checked hex transfer, saves to
+  `captures/`, decodes I/Q, plots).
+- Wi-Fi IRAM options off. Statics: `_iram_end` 0x40813e00, `_data_end`
+  0x408180fc, `_bss_end` 0x4081d340 (11.4 KB headroom; Wi-Fi .bss is most of
+  it). Internal heap after radio start: 37 KB free, largest block 20 KB.
+
+**Failed / stopped:**
+- **`adctrig()` crashed and is now banned.** Inside the critical section it
+  aborted in `lock_acquire_generic`: it prints through `phy_printf`. Looking
+  at why, its relocations show it calls `phy_start_tx_tone_step`,
+  `trig_tx_frame` and `ble_rx_start`. Whether those run with ESP-SDR's
+  arguments is not in the spec. **It ran twice** (`cap 2 16380`, `cap 2
+  1000`), each time up to its print and then the board rebooted; I cannot
+  rule out that those two calls emitted a tone or frame. Cert-test option
+  removed; `adctrig` and `trig_tx_frame` banned. Spec request R-1.
+- **Direct register capture does not start.** Engine position stays 0, no
+  done bit, no data, across trigger holds 0–300 µs and dividers 0/2/5.
+  Something outside spec §3 is needed. Spec request R-2
+  (`docs/spec-requests.md`).
+- Open: `phy_set_chanfreq` mode 1 not used (spec: changing mode reruns the
+  full channel calibration; not known whether that includes the loopback
+  tone, so mode 0 only).
+
+---
+
 ## 2026-12-23 — Board extras: RGB LED, speaker, I²C scan; D-3 decided
 
 - **D-3 decided** (Will): boot calibration is the one accepted emission.
