@@ -7,6 +7,7 @@
 #include "display.h"
 #include "sdcard.h"
 #include "touch.h"
+#include "touch_cal.h"
 
 #include "driver/gpio.h"
 #include "esp_check.h"
@@ -14,6 +15,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs_flash.h"
 
 static const char *TAG = "periscope";
 
@@ -59,20 +61,22 @@ static void test_pattern(void)
 {
     display_text(2, 2, "TL", COLOR_WHITE, COLOR_BLACK, 1);
     display_text(8, 16, "PERISCOPE P0", COLOR_YELLOW, COLOR_BLACK, 3);
-    display_fill(200, 60, 36, 50, COLOR_RED);
-    display_fill(240, 60, 36, 50, COLOR_GREEN);
-    display_fill(280, 60, 36, 50, COLOR_BLUE);
-    display_text(212, 114, "R", COLOR_WHITE, COLOR_BLACK, 2);
-    display_text(252, 114, "G", COLOR_WHITE, COLOR_BLACK, 2);
-    display_text(292, 114, "B", COLOR_WHITE, COLOR_BLACK, 2);
+    display_fill(8, 120, 40, 40, COLOR_RED);
+    display_fill(56, 120, 40, 40, COLOR_GREEN);
+    display_fill(104, 120, 40, 40, COLOR_BLUE);
+    display_text(22, 164, "R", COLOR_WHITE, COLOR_BLACK, 2);
+    display_text(70, 164, "G", COLOR_WHITE, COLOR_BLACK, 2);
+    display_text(118, 164, "B", COLOR_WHITE, COLOR_BLACK, 2);
 }
 
-static int map_axis(int raw, int out_max)
+static void nvs_up(void)
 {
-    // Uncalibrated guess; P0 only checks that touch responds.
-    const int lo = 200, hi = 3900;
-    int v = (raw - lo) * out_max / (hi - lo);
-    return v < 0 ? 0 : (v >= out_max ? out_max - 1 : v);
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
 }
 
 void app_main(void)
@@ -82,15 +86,18 @@ void app_main(void)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
+    nvs_up();
     ESP_ERROR_CHECK(bus_lock_init());
     ESP_ERROR_CHECK(spi_bus_up());
 
     gpio_config_t btn = {
-        .pin_bit_mask = 1ULL << PIN_BOOT_BTN,
+        .pin_bit_mask = (1ULL << PIN_BOOT_BTN) | (1ULL << PIN_BOOT_PROBE),
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
     };
     gpio_config(&btn);
+    const bool boot_held = gpio_get_level(PIN_BOOT_BTN) == 0;
+    ESP_LOGI(TAG, "BOOT button at start: %s", boot_held ? "held" : "released");
 
     esp_err_t disp_err = display_init();
     if (disp_err != ESP_OK) {
@@ -109,18 +116,36 @@ void app_main(void)
              esp_err_to_name(disp_err), esp_err_to_name(touch_err),
              esp_err_to_name(sd_err), esp_err_to_name(sdt_err));
 
+    // Touch calibration: stored in NVS; hold BOOT through reset to redo it.
+    touch_cal_t cal;
+    if (touch_err == ESP_OK && (boot_held || touch_cal_load(&cal) != ESP_OK)) {
+        vTaskDelay(pdMS_TO_TICKS(1500));   // leave the status screen up a moment
+        ESP_ERROR_CHECK(touch_cal_run(&cal));
+        esp_err_t err = touch_cal_save(&cal);
+        ESP_LOGI(TAG, "touch calibration saved: %s", esp_err_to_name(err));
+        test_pattern();
+        status_line(0, "TOUCH", touch_err);
+        status_line(1, "SD", sd_err);
+        status_line(2, "SD R/W", sdt_err);
+    } else if (touch_err == ESP_OK) {
+        ESP_LOGI(TAG, "touch calibration loaded from NVS");
+    }
+
     display_text(8, 200, "TOUCH THE SCREEN", COLOR_GREY, COLOR_BLACK, 2);
 
-    int last_btn = 1;
-    int64_t idle_polls = 0;
+    int last_btn = gpio_get_level(PIN_BOOT_BTN);
+    int last_probe = gpio_get_level(PIN_BOOT_PROBE);
+    int idle_polls = 0;
     while (true) {
         touch_sample_t t;
         if (touch_err == ESP_OK && touch_read(&t) == ESP_OK && t.pressed) {
+            int sx, sy;
             char buf[40];
-            ESP_LOGI(TAG, "touch raw x=%u y=%u z=%u", t.x, t.y, t.z);
-            snprintf(buf, sizeof buf, "X%4u Y%4u Z%4u", t.x, t.y, t.z);
+            touch_cal_map(&cal, &t, &sx, &sy);
+            ESP_LOGI(TAG, "touch x=%d y=%d (raw x=%u y=%u z=%u)", sx, sy, t.x, t.y, t.z);
+            snprintf(buf, sizeof buf, "X%3d Y%3d Z%4u ", sx, sy, t.z);
             display_text(8, 200, buf, COLOR_CYAN, COLOR_BLACK, 2);
-            display_fill(map_axis(t.x, DISPLAY_W) - 1, map_axis(t.y, DISPLAY_H) - 1, 3, 3, COLOR_WHITE);
+            display_fill(sx - 1, sy - 1, 3, 3, COLOR_WHITE);
             idle_polls = 0;
         } else if (++idle_polls == 500) {
             ESP_LOGI(TAG, "no touch for 10 s");
@@ -131,6 +156,13 @@ void app_main(void)
             ESP_LOGI(TAG, "BOOT button %s", b ? "released" : "pressed");
             last_btn = b;
         }
+        int p = gpio_get_level(PIN_BOOT_PROBE);
+        if (p != last_probe) {
+            ESP_LOGI(TAG, "GPIO%d (BOOT probe) %s", PIN_BOOT_PROBE, p ? "high" : "low");
+            last_probe = p;
+        }
+        // Bench check: backlight off while either BOOT candidate is held low.
+        display_backlight(b && p);
         vTaskDelay(pdMS_TO_TICKS(20));   // single core: always yield
     }
 }

@@ -9,20 +9,21 @@
 // Shared SPI bus (display + touch + SD). SPI2 is the only general-purpose
 // SPI host on the ESP32-C5.
 #define PIN_SPI_HOST        SPI2_HOST
-#define PIN_SPI_SCK         GPIO_NUM_6   // UNVERIFIED (strapping pin)
-#define PIN_SPI_MOSI        GPIO_NUM_7   // UNVERIFIED (strapping pin)
-#define PIN_SPI_MISO        GPIO_NUM_2   // UNVERIFIED
+#define PIN_SPI_SCK         GPIO_NUM_6   // bench 2026-12-23 (strapping pin)
+#define PIN_SPI_MOSI        GPIO_NUM_7   // bench 2026-12-23 (strapping pin)
+#define PIN_SPI_MISO        GPIO_NUM_2   // bench 2026-12-23
 
 // ST7789 display. Reset is tied to board reset (no GPIO).
-#define PIN_LCD_CS          GPIO_NUM_23  // UNVERIFIED
-#define PIN_LCD_DC          GPIO_NUM_24  // UNVERIFIED
+#define PIN_LCD_CS          GPIO_NUM_23  // bench 2026-12-23
+#define PIN_LCD_DC          GPIO_NUM_24  // bench 2026-12-23
 #define PIN_LCD_BL          GPIO_NUM_25  // UNVERIFIED (strapping pin)
 
 // XPT2046 touch, IRQ not connected: polled.
-#define PIN_TOUCH_CS        GPIO_NUM_1   // UNVERIFIED
+#define PIN_TOUCH_CS        GPIO_NUM_1   // bench 2026-12-23
 
 // microSD
-#define PIN_SD_CS           GPIO_NUM_10  // UNVERIFIED
+#define PIN_SD_CS           GPIO_NUM_10  // bench 2026-12-23
 
 // BOOT button
-#define PIN_BOOT_BTN        GPIO_NUM_0   // UNVERIFIED
+#define PIN_BOOT_BTN        GPIO_NUM_0   // UNVERIFIED: no edge seen on bench 2026-12-23
+#define PIN_BOOT_PROBE      GPIO_NUM_28  // bench probe: C5 boot strap pin

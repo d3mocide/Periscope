@@ -4,6 +4,43 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-23 — P0 bring-up on hardware
+
+**Board:** NM-CYD-C5 (PCB also says ESP32-2432S028, display TPM408-2.8),
+ESP32-C5HR8 rev v1.0, 8 MB in-package PSRAM, 16 MB flash, MAC
+38:44:be:28:52:14. Connected on native USB (USB3), `/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_38:44:BE:28:52:14-if00`.
+Details in `docs/hardware/nm-cyd-c5.md`.
+
+**Factory backup:** `esptool --chip esp32c5 read_flash 0 ALL` → 16 MiB in
+`~/periscope-backups/` (outside git), SHA-256 `6bb9d866…fa2f2b`, then
+`verify_flash` against the chip: digest matched. The IDF venv's esptool is
+v4.14, which uses `read_flash` (underscore) rather than `read-flash`.
+No Write-timeout / ROM-park problem flashing over USB-Serial/JTAG.
+
+**Results:**
+- Display: text and test pattern drawn. First flash had inversion on and
+  every colour came out as its complement (black→white, red→cyan); inversion
+  off fixed it. Orientation (swap-XY + mirror-X) was right first time.
+- Touch: responds; raw ~430–3630. 4-point affine calibration stored in NVS
+  (worst residual 2.4 px); axes are swapped against the screen. 256 mapped
+  touches logged; Will confirmed the dots track the finger.
+- SD: first boot `sdmmc_card_init failed (0x107)` because no card was in.
+  With a card: SDHC 14,910 MB at 20 MHz, `/sd/p0test.txt` written and read
+  back identical. The test file stays on the card.
+- Pins bench-tagged: 1, 2, 6, 7, 10, 23, 24.
+- **BOOT button:** no edge on GPIO0 while Will pressed BOOT (logger running).
+  The C5 boot strap is GPIO28, so the table's "GPIO0 = BOOT" is suspect
+  (likely carried over from the classic-ESP32 CYD). Firmware now also
+  watches GPIO28 and blanks the backlight while either pin is low, to check
+  BOOT and backlight control together. Pending.
+- Section ends with calibration code: `_iram_end` 0x4080ec00, `_data_end`
+  0x40810c9c, `_bss_end` 0x40811d80 (limit 0x40820000).
+
+**Not checked yet:** backlight off control (GPIO25), BOOT, display reset
+wiring, GPS (4/5), I²C (8/9), speaker (26), WS2812 (27).
+
+---
+
 ## 2026-12-23 — P0 bring-up: firmware scaffold (host only, not yet on hardware)
 
 **Done (host):**

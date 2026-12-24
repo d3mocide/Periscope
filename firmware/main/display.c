@@ -22,7 +22,7 @@ static const char *TAG = "display";
 // Panel settings. Orientation, colour order and inversion are bench-tuned;
 // see WORKLOG.md for what was observed.
 #define LCD_PCLK_HZ     (40 * 1000 * 1000)
-#define LCD_INVERT      true
+#define LCD_INVERT      false   // bench 2026-12-23: true inverted every colour
 #define LCD_BGR         false
 #define LCD_SWAP_XY     true
 #define LCD_MIRROR_X    true

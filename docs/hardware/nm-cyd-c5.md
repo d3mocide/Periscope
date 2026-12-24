@@ -1,12 +1,30 @@
 # NM-CYD-C5 hardware notes
 
-**Status: UNVERIFIED.** Every pin below comes second-hand from the CYM
+**Status: partly bench-verified (2026-12-23).** Pins tagged `[bench 2026-12-23]`
+were checked on our board with the P0 firmware; untagged pins are still
+unverified. Every pin below comes second-hand from the CYM
 project's `NM-CYD-C5-pinmap.md`
 (https://github.com/JimGat/CYM, read 2026-12-23). That file says it was
 cross-checked against the vendor's `User_Setup-NM-CYD-C5.h`. The vendor repo it
 cites (`github.com/RockBase-iot/NM-CYD-C5`) returned "not found" on 2026-12-23.
 Each pin is promoted to "bench-verified" only after it is checked on our own
 board; until then this file is not an authority for pin constants.
+
+## Our board (bench 2026-12-23)
+
+- Silkscreen: **NM-CYD-C5**, RockBase / NM logos, and an older
+  **ESP32-2432S028** label on the PCB. Display flex marked **TPM408-2.8**.
+- Module ESP32-C5-WROOM-1. esptool: **ESP32-C5HR8, revision v1.0**, 48 MHz
+  crystal, 8 MB PSRAM in the chip package (AP_3v3), 16 MB flash
+  (manufacturer 0x46, device 0x4018). MAC 38:44:be:28:52:14.
+- USB-C **USB3** (upper, next to the P5 connector) is native USB-Serial/JTAG;
+  USB-C **USB1** ("USB-UART") goes through the CH340 (U6). Bring-up used USB3:
+  flashing and logs work there.
+- Silkscreen pin labels: P5 = VIN / RX / TX / GND; CN1 = 3.3V / IO9 / IO8 /
+  GND; P1 = IO4 / IO8 / IO26 / GND. These agree with the table below (labels
+  only, not signal checks).
+- Factory flash: OTA layout (nvs, otadata, app0 / app1 1280K each, spiffs
+  1408K, coredump). Backup kept outside git, verified against the chip.
 
 ## Board
 
@@ -27,28 +45,37 @@ The display, touch and SD **share one SPI bus**.
 | GPIO | Use | Notes |
 |---|---|---|
 | 0 | BOOT button | |
-| 1 | Touch CS | |
-| 2 | SPI MISO | shared |
+| 1 | Touch CS | `[bench 2026-12-23]` XPT2046 answers; 4-point calibration fit, worst residual 2.4 px |
+| 2 | SPI MISO | shared. `[bench 2026-12-23]` SD read-back and touch readings |
 | 3 | — | unassigned |
 | 4 | GPS RX (P5), P1-1 | LP-UART |
 | 5 | GPS TX (P5) | LP-UART |
-| 6 | SPI SCK | shared; strapping pin |
-| 7 | SPI MOSI | shared; strapping pin |
+| 6 | SPI SCK | shared; strapping pin. `[bench 2026-12-23]` display, touch, SD |
+| 7 | SPI MOSI | shared; strapping pin. `[bench 2026-12-23]` display, touch, SD |
 | 8 | I²C SCL (CN1), P1-2, FPC2 | |
 | 9 | I²C SDA (CN1), FPC2 | |
-| 10 | SD CS | |
+| 10 | SD CS | `[bench 2026-12-23]` SDHC 14.9 GB mounted at 20 MHz, file written and read back |
 | 11–14 | USB-JTAG / UART0 | keep free |
 | 15 | — | unassigned |
 | 16–20, 22 | flash / PSRAM | never use |
 | 21 | — | unassigned |
-| 23 | Display CS | |
-| 24 | Display DC | |
+| 23 | Display CS | `[bench 2026-12-23]` panel draws with SD and touch on the same bus |
+| 24 | Display DC | `[bench 2026-12-23]` |
 | 25 | Display backlight | strapping pin |
 | 26 | Speaker amp input, P1-3 | strapping pin |
 | 27 | WS2812 LED | strapping pin |
 | 28 | — | strapping pin |
 
-Display reset is tied to the board reset, not a GPIO.
+Display reset is tied to the board reset, not a GPIO (unverified; P0 uses
+the panel's software reset).
+
+**Panel settings that work** `[bench 2026-12-23]`: ST7789, landscape 320×240
+with swap-XY and mirror-X, RGB order, **colour inversion off** (inversion on
+showed every colour as its complement), 40 MHz SPI.
+
+**Touch** `[bench 2026-12-23]`: raw range about 430–3630 on both channels. The
+axes are swapped against the landscape screen (screen X follows the
+controller's Y channel); the affine calibration absorbs this.
 
 ## What this means for Periscope
 

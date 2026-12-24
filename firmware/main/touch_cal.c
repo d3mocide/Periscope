@@ -1,0 +1,174 @@
+#include "touch_cal.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "display.h"
+
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "nvs.h"
+
+static const char *TAG = "touch_cal";
+
+#define NVS_NS        "periscope"
+#define NVS_KEY       "touch_cal"
+#define CAL_MIN_Z     800     // ignore light, noisy contact while pressing/lifting
+#define CAL_SAMPLES   32
+#define CAL_MAX_ERR   12.0f   // px; worst residual allowed for a good fit
+#define POLL_MS       20
+
+esp_err_t touch_cal_load(touch_cal_t *cal)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &h);
+    if (err != ESP_OK) return err;
+    size_t len = sizeof *cal;
+    err = nvs_get_blob(h, NVS_KEY, cal, &len);
+    nvs_close(h);
+    if (err == ESP_OK && len != sizeof *cal) err = ESP_ERR_INVALID_SIZE;
+    return err;
+}
+
+esp_err_t touch_cal_save(const touch_cal_t *cal)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_blob(h, NVS_KEY, cal, sizeof *cal);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
+
+void touch_cal_map(const touch_cal_t *cal, const touch_sample_t *t, int *sx, int *sy)
+{
+    int x = (int)lroundf(cal->a * t->x + cal->b * t->y + cal->c);
+    int y = (int)lroundf(cal->d * t->x + cal->e * t->y + cal->f);
+    *sx = x < 0 ? 0 : (x >= DISPLAY_W ? DISPLAY_W - 1 : x);
+    *sy = y < 0 ? 0 : (y >= DISPLAY_H ? DISPLAY_H - 1 : y);
+}
+
+static void draw_cross(int x, int y, uint16_t color)
+{
+    display_fill(x - 10, y, 21, 1, color);
+    display_fill(x, y - 10, 1, 21, color);
+    display_fill(x - 1, y - 1, 3, 3, color);
+}
+
+static int cmp_u16(const void *a, const void *b)
+{
+    return (int)*(const uint16_t *)a - (int)*(const uint16_t *)b;
+}
+
+// Waits for one firm press and release; returns the median raw position.
+static void wait_tap(uint16_t *rx, uint16_t *ry)
+{
+    uint16_t xs[CAL_SAMPLES], ys[CAL_SAMPLES];
+    for (;;) {
+        int n = 0, released = 0;
+        touch_sample_t t;
+        // wait for contact
+        do {
+            vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        } while (touch_read(&t) != ESP_OK || !t.pressed);
+        // collect until lifted for 160 ms
+        while (released < 8) {
+            if (touch_read(&t) == ESP_OK && t.pressed) {
+                released = 0;
+                if (t.z >= CAL_MIN_Z && n < CAL_SAMPLES) {
+                    xs[n] = t.x;
+                    ys[n] = t.y;
+                    n++;
+                }
+            } else {
+                released++;
+            }
+            vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+        }
+        if (n >= 5) {
+            qsort(xs, n, sizeof xs[0], cmp_u16);
+            qsort(ys, n, sizeof ys[0], cmp_u16);
+            *rx = xs[n / 2];
+            *ry = ys[n / 2];
+            return;
+        }
+        ESP_LOGW(TAG, "tap too light or short (%d firm samples), again", n);
+    }
+}
+
+static float det3(const double m[3][3])
+{
+    return (float)(m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+                 - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                 + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]));
+}
+
+// Least-squares solve of [x y 1] . p = target for p (Cramer on the normal equations).
+static bool fit_axis(const float *x, const float *y, const float *tgt, int n, float p[3])
+{
+    double m[3][3] = { 0 }, v[3] = { 0 };
+    for (int i = 0; i < n; i++) {
+        const double r[3] = { x[i], y[i], 1.0 };
+        for (int j = 0; j < 3; j++) {
+            v[j] += r[j] * tgt[i];
+            for (int k = 0; k < 3; k++) m[j][k] += r[j] * r[k];
+        }
+    }
+    float d = det3(m);
+    if (fabsf(d) < 1e-6f) return false;
+    for (int c = 0; c < 3; c++) {
+        double mc[3][3];
+        for (int j = 0; j < 3; j++)
+            for (int k = 0; k < 3; k++) mc[j][k] = (k == c) ? v[j] : m[j][k];
+        p[c] = det3(mc) / d;
+    }
+    return true;
+}
+
+esp_err_t touch_cal_run(touch_cal_t *cal)
+{
+    const int inset = 24;
+    const float tx[4] = { inset, DISPLAY_W - 1 - inset, DISPLAY_W - 1 - inset, inset };
+    const float ty[4] = { inset, inset, DISPLAY_H - 1 - inset, DISPLAY_H - 1 - inset };
+    float rx[4], ry[4];
+
+    for (;;) {
+        for (int i = 0; i < 4; i++) {
+            display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
+            display_text(64, 104, "TAP THE CROSS", COLOR_YELLOW, COLOR_BLACK, 2);
+            char buf[8];
+            snprintf(buf, sizeof buf, "%d/4", i + 1);
+            display_text(142, 128, buf, COLOR_GREY, COLOR_BLACK, 2);
+            draw_cross((int)tx[i], (int)ty[i], COLOR_WHITE);
+            uint16_t x, y;
+            wait_tap(&x, &y);
+            rx[i] = x;
+            ry[i] = y;
+            ESP_LOGI(TAG, "target %d (%d,%d): raw x=%u y=%u", i, (int)tx[i], (int)ty[i], x, y);
+        }
+        float px[3], py[3];
+        bool ok = fit_axis(rx, ry, tx, 4, px) && fit_axis(rx, ry, ty, 4, py);
+        float worst = 0;
+        if (ok) {
+            *cal = (touch_cal_t){ px[0], px[1], px[2], py[0], py[1], py[2] };
+            for (int i = 0; i < 4; i++) {
+                float ex = cal->a * rx[i] + cal->b * ry[i] + cal->c - tx[i];
+                float ey = cal->d * rx[i] + cal->e * ry[i] + cal->f - ty[i];
+                float e = sqrtf(ex * ex + ey * ey);
+                if (e > worst) worst = e;
+            }
+        }
+        ESP_LOGI(TAG, "fit %s, worst residual %.1f px: sx=%.5f*x%+.5f*y%+.1f sy=%.5f*x%+.5f*y%+.1f",
+                 ok ? "ok" : "singular", worst, cal->a, cal->b, cal->c, cal->d, cal->e, cal->f);
+        if (ok && worst <= CAL_MAX_ERR) {
+            display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
+            return ESP_OK;
+        }
+        display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
+        display_text(40, 110, "NOT CONSISTENT, AGAIN", COLOR_RED, COLOR_BLACK, 2);
+        vTaskDelay(pdMS_TO_TICKS(1500));
+    }
+}
