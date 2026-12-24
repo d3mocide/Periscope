@@ -223,7 +223,7 @@ the calibration measures?
   (D-6) and measurably does nothing here.
 
 
-## R-4 — AGC gain index: dB per step, and bit 27 (open, 2026-12-24)
+## R-4 — AGC gain index: dB per step, and bit 27 (answered in part, 2026-12-24)
 
 **Why it matters (P3 panorama):** with hardware AGC, every capture runs at
 whatever gain the AGC chose. A capture that catches a packet runs at a lower
@@ -251,6 +251,28 @@ other way.
 - At one LO, the noise floor at index 50–60 was 18–20 dB below the floor at
   80. It isn't usable as a gain measure, because at low gain the floor can be
   set by ADC noise rather than by front-end noise.
+
+**Spec author (2026-12-24):**
+- **Manual gain is now in the spec (§9.1).** It's the real fix for comparable
+  levels: force one index for a whole panorama sweep and every LO is measured
+  at the same gain. It also stops the "whole band reads 8 dB lower when a
+  hotspot is close" effect from P5, because the AGC is out of the loop. The
+  cost: pick an index too high and a strong nearby transmitter clips the ADC.
+  A sensible default is around 60 at 2.4 GHz and lower (40–60) at 5 GHz. Keep
+  the AGC as an option.
+- **Q1, dB per index:** no source has it. ESP-SDR says the indices aren't
+  calibrated in dB. Suggested bench method, now that the gain can be forced:
+  1. Pick one LO and a fixed access point at a fixed distance (beacons are sent
+     at a constant power).
+  2. Force each index in turn (for example 20–80 in steps of 5), and take the
+     median beacon power over many beacons at each index.
+  3. The slope of median power against index is dB per index. Curvature shows
+     where it stops being linear.
+  4. Discard any index where samples reach ±511 (clipping), and any where the
+     beacon falls below the floor.
+  - A table may exist inside the PHY. Reading it isn't analysed; ask if the
+    bench curve isn't good enough.
+- **Q2, bit 27:** undocumented in every source (§9.1). Keep the 7-bit mask.
 
 ## Implementer bench notes for the spec (2026-12-24): LO-tied spurs
 

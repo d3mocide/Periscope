@@ -194,7 +194,56 @@ transmit are in **bold**.
   15 dB above in-band noise): 2200–2650 MHz and 5180–5800 MHz. `[esp-sdr docs]`
   ESPsoup reports 2.13–2.73 GHz and 4.79–5.99 GHz, but the stock tuning path
   loses about 20 dB above ~5.75 GHz. Their exact 5 GHz tuning goes through the
-  Wi-Fi driver instead (open question 4). `[ESPsoup docs]`
+  Wi-Fi driver instead (§7.1). `[ESPsoup docs]`
+
+### 7.1 Tuning above 5.75 GHz: put the Wi-Fi driver on a 5 GHz channel
+
+- **What ESPsoup measured** `[ESPsoup docs]` (CW generator, 10 MHz steps):
+  - With tuning by `phy_set_chanfreq` alone, reception is normal up to about
+    5745 MHz and roughly 20 dB worse above it. At 5900 MHz it is nearly deaf.
+    It still hears a strong nearby transmitter, which fits Find working at
+    5825 MHz.
+  - With the "Wi-Fi driver path" it was sensitive from 4790 to 5990 MHz (5990
+    was the generator's limit, not the chip's), including UNII-3 and the
+    5.85–5.925 GHz band. Results at 2.4 GHz and below 5.75 GHz, and the
+    passband shape, were the same as the stock path.
+- **The sequence** `[ESPsoup source]`, for LOs above 3000 MHz:
+  1. `esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE)` with a 5 GHz channel.
+     ESPsoup uses **140** whatever the LO is. A variant that picks the nearest
+     5 GHz channel instead measured the same. `[ESPsoup docs]`
+  2. Then `phy_change_channel(mhz, 1, 0, 0)`.
+  3. Then the normal post-tune sequence above.
+- **On our PHY library** (`5695f4f`) `[Espressif binary]`:
+  - `phy_change_channel(a0, a1, a2, a3)` only calls
+    `phy_set_chanfreq(a0, a3)` and returns 0. So step 2 is exactly
+    `phy_set_chanfreq(mhz, 0)`, the call Periscope already makes.
+  - So the ingredient that matters on our build is **step 1**. Our start-up
+    (§7) leaves the driver on its default 2.4 GHz channel, and nothing moves
+    it.
+  - `phy_set_chanfreq` itself only sets the band byte (`phy_param[42]` = 1
+    when MHz ≥ 3001) and calls `phy_chip_set_chan`. The driver-level 5 GHz
+    setup must come from the Wi-Fi channel change. That is an inference;
+    which settings it changes is not analysed.
+- **Practical rules:**
+  - Do step 1 only on a band change (2.4 → 5 GHz, or back to a 2.4 GHz channel
+    such as 1). It isn't needed on every retune within the band.
+  - When going back to 2.4 GHz, set a 2.4 GHz channel first, so the driver
+    doesn't keep 5 GHz settings. ESPsoup always sets a channel for the band it
+    tunes in. `[ESPsoup source]`
+  - Check `esp_wifi_set_channel`'s return value. The driver refuses channels
+    that the current country setting doesn't allow. If 140 is refused, try
+    another 5 GHz channel (for example 36 or 149). Which channel works best
+    hasn't been measured.
+  - In mode NULL with promiscuous receive, a channel change makes the driver
+    send no frames. It can trigger the PHY's channel calibration, which D-6
+    already accepts. `[Espressif binary]` call graph: `phy_change_channel`,
+    `phy_chip_set_chan` and `phy_set_chanfreq` reach no tone or TX-calibration
+    function (direct calls in `libphy.a` only, as in §10.2). The driver's own
+    code in `libpp`/`libnet80211` is not covered.
+- **ESPsoup's dead ends** `[ESPsoup docs]`: running the baseband in 802.11p mode
+  (`phy_11p_set`) was worse everywhere. Raising the PLL bias locked the LO up to
+  6.4 GHz, but the receiver was deaf above 5.6 GHz. No path tunes below
+  about 2.1 GHz.
 
 ## 8. Analog and digital filtering
 
@@ -213,8 +262,49 @@ transmit are in **bold**.
   protect the ADC from a strong continuous signal. Near a strong tone it
   clipped every time. Use manual gain for strong signals. `[esp-sdr docs]`
 - A manual-gain force bit is at `0x600a702c` bit 23. Clear it before a DC
-  measurement. `[esp-sdr source]` The rest of the manual-gain write sequence
-  is not in this spec yet (open question 3).
+  measurement. `[esp-sdr source]`
+
+### 9.1 Manual gain on the C5
+
+- **Register** `0x600a702c` `[Espressif binary]`, from our `libphy.a`
+  `phy_rx_gain_force` (`phy_reg.o`) and `librftest.a` `force_rx_gain`
+  (Wi-Fi branch). Both do the same three writes:
+  1. Put the gain index in **bits 24–31**, keeping bits 0–23.
+  2. Clear **bit 23**.
+  3. Set bit 23 to the manual flag (1 = forced, 0 = hardware AGC).
+  - Bits 8–14 of the same register hold the **highest calibrated gain index**.
+    The PHY fills them in when it tunes. `[esp-sdr source]` ESP-SDR accepts a
+    value only if it is below 90, and otherwise treats the maximum as unknown.
+    The lowest manual index it accepts on the C5 is 0. `[esp-sdr source]`
+  - `phy_rx_gain_force(sel, index)`: `sel` bit 0 is the manual flag. If
+    `sel >> 16` is non-zero it writes the Bluetooth register `0x600a2840`
+    instead. Keep `sel` at 0 or 1. `rx_gain_force` (`phy_api.o`) just calls
+    it. They're plain register writes, so doing them directly is equivalent.
+  - Avoid `force_rx_gain` itself: it lives in the cert-test library, and its
+    non-zero third argument takes a Bluetooth path.
+- **Sequence ESP-SDR uses on the C5** `[esp-sdr source]`:
+  - **To force index *g*:** stop capture. Write with manual = 0 and index *g*.
+    Wait 2 µs. Write with manual = 1 and index *g*. Wait 2 µs.
+  - The forced signal crosses into the receiver's clock domain. Two writes
+    straight after each other are not a reliable low/high edge, especially
+    when you re-apply the same index.
+  - **To return to the AGC:** one write with manual = 0.
+  - **Re-apply the gain after every tune.** It is done after the post-tune
+    sequence and after any filter change. Clamp *g* to the calibrated maximum
+    first.
+- **Measured effects of a fixed gain** `[ESPsoup docs]` (2.4 GHz):
+  - Bluetooth GFSK packets decoded about 5× better at a fixed index 60 than
+    with the hardware AGC. The AGC changes gain *inside* packets.
+  - The §10.3 DC method needs manual gain, and a gain change undoes it.
+  - Indices used in their bench work: 40–70. At 5 GHz, index 70 puts the ADC
+    at its limit.
+- **No dB-per-step figure exists in any source.** ESP-SDR states that the
+  indices are not calibrated in dB. `[esp-sdr docs]` A bench method is
+  suggested in R-4.
+- **Bit 27 of the sample word** (R-4 Q2) is not documented anywhere. ESP-SDR
+  calls bits 20–27 an 8-bit gain index. `[esp-sdr docs]` Calibrated indices on
+  the C5 are below 90, so 7 bits are enough. Masking to 7 bits is consistent
+  with that, but the meaning of bit 27 is unknown.
 
 ## 10. DC calibration per frequency (PHY-version-specific)
 
@@ -417,8 +507,9 @@ at all, and touches no transmit path.
    `[ESPsoup source]`. The bit-22 poll in ESP-SDR was in an alternate
    raw-source diagnostic path only.
 2. ~~Lane-select value.~~ **Answered 2026-12-23:** see §3 and §3.1 step 6.
-3. **Manual-gain sequence** beyond the bit-23 force.
-4. **ESPsoup's 5 GHz tuning path** (their "TUNEM"): the call sequence.
+3. ~~Manual-gain sequence.~~ **Answered 2026-12-24:** §9.1.
+4. ~~ESPsoup's 5 GHz tuning path.~~ **Answered 2026-12-24:** §7.1. On our
+   PHY the part that matters is `esp_wifi_set_channel` onto a 5 GHz channel.
 5. ~~Hardware DC calibration~~ **Answered 2026-12-23:** §10.3.
 7. **Gain coverage of §10:** which receiver gain indices the 7 or 9 measured
    steps cover, and whether index 81 is among them. Not yet analysed.
