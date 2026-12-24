@@ -4,6 +4,90 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Portrait UI with hardware-scrolled waterfall; faster DSP
+
+**Why:** Will expects most use in portrait (pocket, external antenna), with
+the USB ports at the bottom. In the landscape view they are on the right edge.
+
+**Display:**
+- 240×320 portrait in the panel's native address order. Variant 0 has no
+  mirroring; variant 1 is mirrored in both axes, the same picture turned 180°.
+- The waterfall uses ST7789 hardware vertical scroll (VSCRDEF/VSCRSADD) over
+  rows 120–271. Each frame writes one 240-pixel row and moves the scroll
+  pointer, instead of redrawing 112 rows. The frame-memory row maths covers
+  both variants (`display.c`).
+- `display_text` now sends a whole line per transfer, not one per glyph; that
+  alone took about 6 ms off each frame.
+- Per-frame draw time went from 40 ms (landscape) to 21 ms with scroll, then
+  15 ms with whole-line text.
+
+**Orientation:**
+- The touch calibration is converted mathematically from the landscape one
+  (portrait x = 239 − landscape y, portrait y = landscape x) and saved under a
+  new key. It isn't recalibrated.
+- Which panel variant is upright depends on how the controller's mirror bits
+  act. A one-tap check on first boot settles it: a yellow box shows on
+  variant 0, and a tap near it or near its mirror picks the variant, saved in
+  NVS. If nobody taps within 20 s, boot continues with variant 0 and asks
+  again next time.
+- Holding BOOT for 1 s turns the screen 180° (saved); a short press still
+  pauses.
+
+**Layout, top to bottom:**
+- two status lines (mode, MHz, rate, avg, fps / peak);
+- a 96 px spectrum;
+- a frequency axis;
+- the 152-row waterfall;
+- six buttons in a 2×3 grid, 80×24 each.
+
+**Panorama columns:** columns are now 0.42–2.9 MHz wide. A candidate LO may
+use the usable part of a column (at least half of it), so no column in the
+wide or 5 GHz bands is left with a single candidate. Before this change, 59
+and 67 columns were.
+
+**DSP (`dsp.c`):**
+- The FFT uses 32-bit products. A per-block shift count from the input peak
+  and a worst-case growth bound keeps every product inside int32 even for a
+  full-scale tone.
+- The first two stages run without multiplies.
+- The separate mean pass is gone: the DC blocker starts from the first
+  sample, and the 1024-sample skip is 8 time constants.
+- dB of the mean is computed as dB of the sum minus dB of the block count, so
+  there is no 64-bit divide per bin.
+- `dsp.c` is built at `-O2`, with the hot loops in IRAM. `_iram_end` is
+  0x40814580 and `_bss_end` 0x4081ee48, under 0x40820000.
+- An 8-block spectrum takes **4.3 ms instead of 7.6 ms**. The profile (CPU
+  cycles, console `dsptest`) is now FFT 48%, input 19%, accumulate 10%.
+- **A/B against the P2 reference FFT** on the same captures (console
+  `dsptest`):
+  - in-band floors identical;
+  - bins within about 1 dB, except up to 1.4 dB next to DC;
+  - at 80 MS/s, bins far outside the analog filter (about 25 dB below the
+    floor) read up to 8.7 dB high, a quantization floor. Spec §13 already
+    says not to use those bins.
+
+**Measured rates** (device log, 2 s windows):
+
+| mode | setting | rate |
+|---|---|---|
+| live | 20 MS/s, avg 4 / 8 | 49.8 / 49.5 fps |
+| live | 80 MS/s, avg 4 / 24 | 49.9 / 33.3 fps |
+| live | 4 MS/s, avg 24 | 30.7 fps |
+| pan 2400–2500 (14 LOs) | avg 1 / 2 / 4 / 8 | **26.6 / 22.1 / 16.5 / 11.1 sweeps/s** |
+| pan 2200–2650 (58 LOs) | avg 4 | 4.9 sweeps/s |
+| pan 5 GHz (79 LOs) | avg 2 / 4 | 4.7 / 3.3 sweeps/s |
+
+Live mode tops out at about 50 fps: 15 ms of draw plus a tick yield every
+fourth frame.
+
+**Needs Will:**
+- one tap on the orientation box after the next boot;
+- a look at whether the picture is upright with the USB ports at the bottom
+  (hold BOOT 1 s if it isn't);
+- whether the waterfall scrolls cleanly.
+
+---
+
 ## 2026-12-24 — P3: panorama sweep with LO-spur-aware stitching (in progress)
 
 **Bench facts first** (all at 20 MS/s, mode 0; details in

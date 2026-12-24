@@ -7,6 +7,7 @@
 
 #include "capture.h"
 #include "display.h"
+#include "dsp.h"
 
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
@@ -24,9 +25,8 @@ static uint32_t *s_buf, *s_best;   // PSRAM, CAP_HALF_WORDS each
 
 static void show(const char *msg)
 {
-    char line[54];
-    snprintf(line, sizeof line, "%-53.53s", msg);
-    display_text(2, 226, line, COLOR_GREY, COLOR_BLACK, 1);
+    // The screen belongs to the scanner; console results go to the log only.
+    ESP_LOGI(TAG, "%s", msg);
 }
 
 static void dump(const cap_info_t *in, const uint32_t *words)
@@ -151,6 +151,43 @@ static void cmd(char *line)
         // panorama by table index: pan <band 0-2> <avg 0-3>
         bool ok = scanner_pan(atoi(argv[1]), atoi(argv[2]));
         printf(ok ? "@OK pan\n" : "@ERR pan <band 0-2> <avg 0-3>\n");
+    } else if (!strcmp(argv[0], "dsptest") && argc >= 3) {
+        // bench A/B: fast FFT vs the P2 reference on the same capture
+        // dsptest <div> <blocks>
+        const uint32_t div = strtoul(argv[1], NULL, 0), count = dsp_samples_for(atoi(argv[2]));
+        static int16_t a[DSP_N], b[DSP_N];
+        const uint32_t *words;
+        cap_info_t info;
+        capture_lock();
+        esp_err_t err = capture_snapshot_fast(div, count, &words, &info);
+        int64_t t0 = esp_timer_get_time(), t1 = t0, t2 = t0;
+        if (err == ESP_OK) {
+            dsp_use_reference(true);
+            dsp_spectrum(words, count, a);
+            t1 = esp_timer_get_time();
+            dsp_use_reference(false);
+            dsp_spectrum(words, count, b);
+            t2 = esp_timer_get_time();
+            uint32_t pr[5];
+            dsp_last_profile(pr);
+            printf("@INFO dsp cycles: mean %lu, input %lu, fft %lu, acc %lu, out %lu\n",
+                   (unsigned long)pr[0], (unsigned long)pr[1], (unsigned long)pr[2], (unsigned long)pr[3], (unsigned long)pr[4]);
+        }
+        capture_unlock();
+        if (err != ESP_OK) {
+            printf("@ERR dsptest %s\n", esp_err_to_name(err));
+            return;
+        }
+        int maxd = 0, sum = 0, maxk = 0, amax = -32768;
+        for (int k = 0; k < DSP_N; k++) {
+            const int d = b[k] - a[k];
+            sum += d;
+            if ((d < 0 ? -d : d) > (maxd < 0 ? -maxd : maxd)) { maxd = d; maxk = k; }
+            if (a[k] > amax) amax = a[k];
+        }
+        printf("@OK dsptest ref_us=%lld fast_us=%lld maxdiff_db10=%d at_bin=%d (ref %d fast %d) meandiff_db10=%d.%02d ref_peak_db10=%d floor_ref=%d floor_fast=%d\n",
+               t1 - t0, t2 - t1, maxd, maxk, a[maxk], b[maxk], sum / DSP_N, (sum < 0 ? -sum : sum) * 100 / DSP_N % 100,
+               amax, dsp_noise_floor(a), dsp_noise_floor(b));
     } else if (!strcmp(argv[0], "pandump")) {
         scanner_dump();
     } else if (!strcmp(argv[0], "holdclr")) {

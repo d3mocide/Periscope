@@ -71,8 +71,8 @@ settings on 2462 MHz Wi-Fi (WORKLOG 2026-12-23). Will checked the screen on
 **Gate:** a full-band 2.4 GHz sweep rate measured on hardware, with known
 emitters in the right places.
 
-*Status:* measured 8.3–12.4 sweeps/s over 2400–2500 MHz (WORKLOG
-2026-12-24). The busy channels line up with the host's AP list at 2.4 and
+*Status:* measured 11.1–26.6 sweeps/s over 2400–2500 MHz (avg 8 to 1,
+portrait build, WORKLOG 2026-12-24). The busy channels line up with the host's AP list at 2.4 and
 5 GHz. Still to do: a controlled emitter check (a phone hotspot) with Will.
 
 ## P4 — Find

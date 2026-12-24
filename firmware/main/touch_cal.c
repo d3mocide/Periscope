@@ -14,22 +14,46 @@
 static const char *TAG = "touch_cal";
 
 #define NVS_NS        "periscope"
-#define NVS_KEY       "touch_cal"
+#define NVS_KEY       "touch_cal_p"   // portrait (upright, USB at the bottom)
+#define NVS_KEY_LAND  "touch_cal"     // landscape, P0-P3: 320 x 240, USB on the right edge
 #define CAL_MIN_Z     800     // ignore light, noisy contact while pressing/lifting
 #define CAL_SAMPLES   32
 #define CAL_MAX_ERR   12.0f   // px; worst residual allowed for a good fit
 #define POLL_MS       20
 
-esp_err_t touch_cal_load(touch_cal_t *cal)
+static bool s_rot180;
+
+void touch_cal_set_rot180(bool on)
+{
+    s_rot180 = on;
+}
+
+static esp_err_t load_key(const char *key, touch_cal_t *cal)
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &h);
     if (err != ESP_OK) return err;
     size_t len = sizeof *cal;
-    err = nvs_get_blob(h, NVS_KEY, cal, &len);
+    err = nvs_get_blob(h, key, cal, &len);
     nvs_close(h);
     if (err == ESP_OK && len != sizeof *cal) err = ESP_ERR_INVALID_SIZE;
     return err;
+}
+
+esp_err_t touch_cal_save(const touch_cal_t *cal);
+
+esp_err_t touch_cal_load(touch_cal_t *cal)
+{
+    esp_err_t err = load_key(NVS_KEY, cal);
+    if (err == ESP_OK) return ESP_OK;
+    touch_cal_t l;
+    if (load_key(NVS_KEY_LAND, &l) != ESP_OK) return err;
+    // Landscape had the USB ports on the right edge (Will, 2026-12-24), so
+    // upright portrait is landscape turned a quarter: portrait x = 239 - ly,
+    // portrait y = lx.
+    *cal = (touch_cal_t){ -l.d, -l.e, (DISPLAY_W - 1) - l.f, l.a, l.b, l.c };
+    ESP_LOGI(TAG, "converted the landscape calibration to portrait");
+    return touch_cal_save(cal);
 }
 
 esp_err_t touch_cal_save(const touch_cal_t *cal)
@@ -47,6 +71,10 @@ void touch_cal_map(const touch_cal_t *cal, const touch_sample_t *t, int *sx, int
 {
     int x = (int)lroundf(cal->a * t->x + cal->b * t->y + cal->c);
     int y = (int)lroundf(cal->d * t->x + cal->e * t->y + cal->f);
+    if (s_rot180) {
+        x = DISPLAY_W - 1 - x;
+        y = DISPLAY_H - 1 - y;
+    }
     *sx = x < 0 ? 0 : (x >= DISPLAY_W ? DISPLAY_W - 1 : x);
     *sy = y < 0 ? 0 : (y >= DISPLAY_H ? DISPLAY_H - 1 : y);
 }
@@ -138,10 +166,10 @@ esp_err_t touch_cal_run(touch_cal_t *cal)
     for (;;) {
         for (int i = 0; i < 4; i++) {
             display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
-            display_text(64, 104, "TAP THE CROSS", COLOR_YELLOW, COLOR_BLACK, 2);
+            display_text((DISPLAY_W - 13 * 12) / 2, DISPLAY_H / 2 - 16, "TAP THE CROSS", COLOR_YELLOW, COLOR_BLACK, 2);
             char buf[8];
             snprintf(buf, sizeof buf, "%d/4", i + 1);
-            display_text(142, 128, buf, COLOR_GREY, COLOR_BLACK, 2);
+            display_text((DISPLAY_W - 3 * 12) / 2, DISPLAY_H / 2 + 8, buf, COLOR_GREY, COLOR_BLACK, 2);
             draw_cross((int)tx[i], (int)ty[i], COLOR_WHITE);
             uint16_t x, y;
             wait_tap(&x, &y);
@@ -164,11 +192,16 @@ esp_err_t touch_cal_run(touch_cal_t *cal)
         ESP_LOGI(TAG, "fit %s, worst residual %.1f px: sx=%.5f*x%+.5f*y%+.1f sy=%.5f*x%+.5f*y%+.1f",
                  ok ? "ok" : "singular", worst, cal->a, cal->b, cal->c, cal->d, cal->e, cal->f);
         if (ok && worst <= CAL_MAX_ERR) {
+            if (s_rot180) {
+                // fitted to the turned screen: store it upright
+                *cal = (touch_cal_t){ -cal->a, -cal->b, (DISPLAY_W - 1) - cal->c,
+                                      -cal->d, -cal->e, (DISPLAY_H - 1) - cal->f };
+            }
             display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
             return ESP_OK;
         }
         display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
-        display_text(40, 110, "NOT CONSISTENT, AGAIN", COLOR_RED, COLOR_BLACK, 2);
+        display_text((DISPLAY_W - 14 * 12) / 2, DISPLAY_H / 2 - 8, "NOT CONSISTENT", COLOR_RED, COLOR_BLACK, 2);
         vTaskDelay(pdMS_TO_TICKS(1500));
     }
 }

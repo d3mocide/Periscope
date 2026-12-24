@@ -75,6 +75,14 @@ the panel's software reset).
 with swap-XY and mirror-X, RGB order, **colour inversion off** (inversion on
 showed every colour as its complement), 40 MHz SPI.
 
+**Orientation** (Will, 2026-12-24): in that landscape view the two USB-C ports
+are on the **right** edge. The product UI is portrait, 240×320, with the USB
+ports at the bottom. That is the panel's native address order (no swap) with
+either no mirroring or mirroring in both axes. Which of the two is upright is
+settled by a one-tap check on first boot and saved in NVS (`orient_up`). The
+touch mapping is derived from the landscape calibration, so the tap is a fair
+test. Not yet confirmed by eye.
+
 **Touch** `[bench 2026-12-23]`: raw range about 430–3630 on both channels. The
 axes are swapped against the landscape screen (screen X follows the
 controller's Y channel); the affine calibration absorbs this.
@@ -94,6 +102,9 @@ controller's Y channel); the affine calibration absorbs this.
   checked yet: it needs a continuity check or a loopback test.
 - **Waterfall drawing:** the ST7789 has hardware vertical scrolling, so a
   waterfall can scroll by updating a register and drawing one new line per
-  frame instead of redrawing the screen. Verify on the panel.
+  frame instead of redrawing the screen. In use since 2026-12-24: the portrait
+  UI scrolls rows 120–271 (VSCRDEF/VSCRSADD). The draw time went from 40 ms
+  to 15 ms per frame. Whether it looks right on the panel isn't confirmed by
+  eye yet.
 - **The shared SPI bus** (display, touch, SD) needs one lock and a clear owner.
   Oscilla's deck learned this the hard way.

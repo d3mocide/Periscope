@@ -4,6 +4,8 @@
 // the P1 fix), Hann window, 512-point FFT, average |X|^2 over blocks, dB.
 #pragma once
 
+#include <stdbool.h>
+
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -22,3 +24,9 @@ int16_t dsp_noise_floor(const int16_t *db10);
 // AGC gain index range (spec section 5, bits 20-26; bit 27 masked) over the samples the last
 // dsp_spectrum() used.
 void dsp_last_gain(uint8_t *mn, uint8_t *mx);
+
+// Bench A/B: use the P2 reference FFT (64-bit products) instead of the fast one.
+void dsp_use_reference(bool on);
+// Bench: CPU cycles of the last dsp_spectrum(): mean pass, input + window,
+// FFT, accumulate, output.
+void dsp_last_profile(uint32_t *cyc5);

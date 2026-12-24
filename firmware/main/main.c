@@ -7,6 +7,7 @@
 #include "capture.h"
 #include "console.h"
 #include "display.h"
+#include "orient.h"
 #include "extras.h"
 #include "scanner.h"
 #include "sdcard.h"
@@ -64,7 +65,7 @@ static void status_line(int row, const char *label, esp_err_t err)
 static void test_pattern(void)
 {
     display_text(2, 2, "TL", COLOR_WHITE, COLOR_BLACK, 1);
-    display_text(8, 16, "PERISCOPE P0", COLOR_YELLOW, COLOR_BLACK, 3);
+    display_text(8, 16, "PERISCOPE", COLOR_YELLOW, COLOR_BLACK, 3);
     display_fill(8, 134, 40, 38, COLOR_RED);
     display_fill(56, 134, 40, 38, COLOR_GREEN);
     display_fill(104, 134, 40, 38, COLOR_BLUE);
@@ -132,6 +133,7 @@ void app_main(void)
     if (disp_err != ESP_OK) {
         ESP_LOGE(TAG, "display init failed: %s", esp_err_to_name(disp_err));
     }
+    orient_init();
     test_pattern();
 
     esp_err_t touch_err = touch_init();
@@ -165,7 +167,7 @@ void app_main(void)
     // P1: radio up for capture (boot calibration happens here, D-3), then host console.
     esp_err_t radio_err = capture_radio_init();
     if (radio_err == ESP_OK) radio_err = capture_tune(2437);
-    display_text(160, 140, radio_err == ESP_OK ? "RADIO OK" : "RADIO ERR",
+    display_text(8, 200, radio_err == ESP_OK ? "RADIO  OK" : "RADIO  ERR",
                  radio_err == ESP_OK ? COLOR_GREEN : COLOR_RED, COLOR_BLACK, 2);
     esp_err_t con_err = console_start();
     ESP_LOGI(TAG, "radio=%s console=%s, heap: internal free %u (largest %u), psram free %u",
@@ -193,6 +195,8 @@ void app_main(void)
     } else if (touch_err == ESP_OK) {
         ESP_LOGI(TAG, "touch calibration loaded from NVS");
     }
+    // Portrait: settle once which panel variant is upright (USB at the bottom).
+    if (touch_err == ESP_OK) orient_check(&cal, 20000);
 
     // P2: live spectrum and waterfall. BOOT pauses; the host console still works.
     vTaskDelay(pdMS_TO_TICKS(1500));   // leave the status screen up a moment

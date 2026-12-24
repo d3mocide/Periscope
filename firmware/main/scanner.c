@@ -8,6 +8,7 @@
 #include "capture.h"
 #include "display.h"
 #include "dsp.h"
+#include "orient.h"
 #include "touch.h"
 
 #include "driver/gpio.h"
@@ -19,21 +20,24 @@
 
 static const char *TAG = "scan";
 
-// ---- Layout (landscape 320 x 240) ----
-#define STATUS_Y    0
-#define AXIS_Y      8
+// ---- Layout (portrait 240 x 320, USB ports at the bottom) ----
+#define STATUS_Y    0                      // two text lines
 #define SPEC_Y      16
-#define SPEC_H      80
-#define WF_Y        (SPEC_Y + SPEC_H)
-#define WF_H        112
-#define BTN_Y       (WF_Y + WF_H)          // 208
-#define BTN_H       (DISPLAY_H - BTN_Y)    // 32
-#define BTN_N       6
-#define BTN_W       53                     // 6 x 53 = 318; the last button takes the rest
+#define SPEC_H      96
+#define AXIS_Y      (SPEC_Y + SPEC_H)      // 112
+#define WF_Y        (AXIS_Y + 8)           // 120: hardware-scrolled
+#define WF_H        152
+#define BTN_Y       (WF_Y + WF_H)          // 272
+#define BTN_ROWS    2
+#define BTN_COLS    3
+#define BTN_N       (BTN_ROWS * BTN_COLS)
+#define BTN_W       (DISPLAY_W / BTN_COLS) // 80
+#define BTN_H       ((DISPLAY_H - BTN_Y) / BTN_ROWS)   // 24
+#define LONG_PRESS_US 1000000              // BOOT held this long turns the screen
 
-// Spectrum scale: floor - 10 dB at the bottom, 0.75 dB per pixel (60 dB span).
+// Spectrum scale: floor - 10 dB at the bottom, 60 dB span.
 #define SPEC_BOTTOM_DB10  (-100)
-#define SPEC_DB10_PER_PX  (7.5)
+#define SPEC_DB10_PER_PX  (600.0 / SPEC_H)
 // Waterfall colour: floor - 5 dB .. floor + 45 dB over the palette.
 #define WF_LO_DB10        (-50)
 #define WF_SPAN_DB10      500
@@ -84,8 +88,7 @@ static bool s_valid[DISPLAY_W];             // column has data this frame
 static int16_t s_floor = 0;                 // smoothed floor, dB*10
 static bool s_floor_init;
 static uint16_t s_pal[256];                 // waterfall palette, big-endian RGB565
-static uint16_t *s_wf;                      // WF_H rows x DISPLAY_W, PSRAM ring
-static int s_wf_head;                       // row index of the newest line
+static uint16_t *s_line;                    // one waterfall row, big-endian (DMA-safe copy is made)
 static int16_t *s_sort;                     // pan: scratch for the floor median
 static uint32_t s_retunes;                  // retunes since boot (each may emit, D-6)
 
@@ -158,16 +161,9 @@ static void spec_row(int y, uint16_t *row, void *ctx)
     }
 }
 
-static void wf_row(int y, uint16_t *row, void *ctx)
-{
-    const int r = (s_wf_head - y + WF_H) % WF_H;
-    memcpy(row, s_wf + r * DISPLAY_W, DISPLAY_W * 2);
-}
-
 static void push_waterfall_line(void)
 {
-    s_wf_head = (s_wf_head + 1) % WF_H;
-    uint16_t *line = s_wf + s_wf_head * DISPLAY_W;
+    uint16_t *line = s_line;
     for (int c = 0; c < DISPLAY_W; c++) {
         if (!s_valid[c]) {
             line[c] = NODATA_WF;
@@ -176,11 +172,13 @@ static void push_waterfall_line(void)
         int idx = (s_col[c] - s_floor - WF_LO_DB10) * 256 / WF_SPAN_DB10;
         line[c] = s_pal[idx < 0 ? 0 : (idx > 255 ? 255 : idx)];
     }
+    display_scroll_push(line);
 }
 
 static void clear_traces(void)
 {
-    memset(s_wf, 0, WF_H * DISPLAY_W * 2);
+    display_fill(0, WF_Y, DISPLAY_W, WF_H, COLOR_BLACK);
+    display_scroll_area(WF_Y, WF_H);
     for (int c = 0; c < DISPLAY_W; c++) s_hold[c] = INT16_MIN;
     s_floor_init = false;
 }
@@ -206,7 +204,8 @@ static void draw_axis(void)
         snprintf(m, sizeof m, "%u", (b->lo + b->hi) / 2);
         snprintf(r, sizeof r, "%u", b->hi);
     }
-    snprintf(line, sizeof line, "%-22.15s%-9.9s%22.15s", l, m, r);
+    // 40 characters: left edge, centre, right edge
+    snprintf(line, sizeof line, "%-15.15s%-10.10s%15.15s", l, m, r);
     display_text(0, AXIS_Y, line, COLOR_GREY, COLOR_BLACK, 1);
 }
 
@@ -227,20 +226,20 @@ static void draw_buttons(void)
         snprintf(lab[5], sizeof lab[5], "LIVE");
     }
     for (int i = 0; i < BTN_N; i++) {
-        const int x = i * BTN_W, w = (i == BTN_N - 1) ? DISPLAY_W - x : BTN_W;
+        const int x = (i % BTN_COLS) * BTN_W, y = BTN_Y + (i / BTN_COLS) * BTN_H;
         const bool on = lab[i][0] != 0;
-        display_fill(x, BTN_Y, w, BTN_H, on ? COLOR_GREY : COLOR_BLACK);
-        display_fill(x + 2, BTN_Y + 2, w - 4, BTN_H - 4, COLOR_BLACK);
+        display_fill(x, y, BTN_W, BTN_H, on ? COLOR_GREY : COLOR_BLACK);
+        display_fill(x + 2, y + 2, BTN_W - 4, BTN_H - 4, COLOR_BLACK);
         if (!on) continue;
         const int tw = (int)strlen(lab[i]) * 12;
         const uint16_t fg = (st.mode == MODE_PAN && i == 2 && st.hold) ? COLOR_YELLOW : COLOR_WHITE;
-        display_text(x + (w - tw) / 2, BTN_Y + 9, lab[i], fg, COLOR_BLACK, 2);
+        display_text(x + (BTN_W - tw) / 2, y + (BTN_H - 16) / 2, lab[i], fg, COLOR_BLACK, 2);
     }
 }
 
 static void redraw_chrome(void)
 {
-    display_fill(0, STATUS_Y, DISPLAY_W, 8, COLOR_BLACK);
+    display_fill(0, STATUS_Y, DISPLAY_W, 16, COLOR_BLACK);
     draw_axis();
     draw_buttons();
 }
@@ -308,8 +307,10 @@ bool scanner_hold_reset(void)
 static void on_tap(int x, int y)
 {
     if (y >= BTN_Y) {
-        int i = x / BTN_W;
-        if (i >= BTN_N) i = BTN_N - 1;
+        int col = x / BTN_W, row = (y - BTN_Y) / BTN_H;
+        if (col >= BTN_COLS) col = BTN_COLS - 1;
+        if (row >= BTN_ROWS) row = BTN_ROWS - 1;
+        const int i = row * BTN_COLS + col;
         if (st.mode == MODE_LIVE) {
             switch (i) {
             case 0: retune(st.mhz - STEPS[st.step]); break;
@@ -408,9 +409,17 @@ static void build_plan(void)
         if (!rx_ok_khz(fc)) continue;
         int32_t dist[PAN_CAND];
         for (int i = 0; i < n; i++) {
-            const int32_t d0 = e0 - los[i], d1 = e1 - los[i];
-            if (d0 < -PAN_USE_KHZ || d1 > PAN_USE_KHZ) continue;          // outside the flat passband
-            if (d1 > -PAN_GUARD_KHZ && d0 < PAN_GUARD_KHZ) continue;       // touches the DC guard
+            // Usable part of the column for this LO: inside the flat window,
+            // and on one side of the DC guard (the bigger side if it straddles
+            // it). Wide columns (5 GHz, 2.6 MHz) needn't fit one LO entirely.
+            int32_t d0 = e0 - los[i], d1 = e1 - los[i];
+            if (d0 < -PAN_USE_KHZ) d0 = -PAN_USE_KHZ;
+            if (d1 > PAN_USE_KHZ) d1 = PAN_USE_KHZ;
+            if (d1 > -PAN_GUARD_KHZ && d0 < PAN_GUARD_KHZ) {
+                if (-PAN_GUARD_KHZ - d0 >= d1 - PAN_GUARD_KHZ) d1 = -PAN_GUARD_KHZ;
+                else d0 = PAN_GUARD_KHZ;
+            }
+            if (2 * (d1 - d0) < e1 - e0) continue;                         // less than half the column
             const int32_t d = abs(fc - los[i]);
             int j = p->n;
             if (j == PAN_CAND) {                                           // keep the closest three
@@ -586,7 +595,6 @@ static void draw_frame(void)
 {
     push_waterfall_line();
     display_render(0, SPEC_Y, DISPLAY_W, SPEC_H, spec_row, NULL);
-    display_render(0, WF_Y, DISPLAY_W, WF_H, wf_row, NULL);
 }
 
 void scanner_dump(void)
@@ -620,14 +628,14 @@ void scanner_dump(void)
 void scanner_run(const touch_cal_t *cal)
 {
     if (dsp_init() != ESP_OK) ESP_LOGE(TAG, "dsp: no memory");
-    s_wf = heap_caps_calloc(WF_H * DISPLAY_W, 2, MALLOC_CAP_SPIRAM);
+    s_line = heap_caps_calloc(DISPLAY_W, 2, MALLOC_CAP_DEFAULT);
     s_plan = heap_caps_calloc(DISPLAY_W, sizeof s_plan[0], MALLOC_CAP_SPIRAM);
     s_plan_lo = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_lo[0], MALLOC_CAP_SPIRAM);
     s_plan_c0 = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_c0[0], MALLOC_CAP_SPIRAM);
     s_plan_c1 = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_c1[0], MALLOC_CAP_SPIRAM);
     s_plan_idle = heap_caps_calloc(PAN_MAX_LO, 1, MALLOC_CAP_SPIRAM);
     s_sort = heap_caps_malloc(DISPLAY_W * sizeof s_sort[0], MALLOC_CAP_DEFAULT);
-    if (!s_wf || !s_plan || !s_plan_lo || !s_plan_c0 || !s_plan_c1 || !s_plan_idle || !s_sort) {
+    if (!s_line || !s_plan || !s_plan_lo || !s_plan_c0 || !s_plan_c1 || !s_plan_idle || !s_sort) {
         ESP_LOGE(TAG, "scanner: no memory");
         return;
     }
@@ -639,6 +647,8 @@ void scanner_run(const touch_cal_t *cal)
 
     bool was_pressed = false;
     int last_btn = 1;
+    int64_t t_btn = 0;
+    bool long_done = true;
     int frames = 0;
     int64_t t_win = esp_timer_get_time(), t_cap = 0, t_dsp = 0, t_draw = 0;
     pan_times_t pt = { 0 };
@@ -657,13 +667,27 @@ void scanner_run(const touch_cal_t *cal)
             }
             was_pressed = t.pressed;
         }
+        // BOOT: a short press pauses/resumes (on release); held for a second
+        // it turns the screen 180 degrees (saved).
         const int b = gpio_get_level(PIN_BOOT_BTN);
+        const int64_t tnow = esp_timer_get_time();
         if (b != last_btn) {
             if (!b) {
+                t_btn = tnow;
+                long_done = false;
+            } else if (!long_done) {
                 st.paused = !st.paused;
                 ESP_LOGI(TAG, "%s", st.paused ? "paused" : "running");
+                if (st.paused) {
+                    display_text(0, STATUS_Y + 8, "PAUSED: PRESS BOOT TO RESUME            ", COLOR_RED, COLOR_BLACK, 1);
+                }
             }
             last_btn = b;
+        } else if (!b && !long_done && tnow - t_btn >= LONG_PRESS_US) {
+            long_done = true;
+            orient_toggle_flip();
+            clear_traces();
+            redraw_chrome();
         }
         if (s_req_rate >= 0) {
             st.rate = s_req_rate; st.avg = s_req_avg; s_req_rate = -1;
@@ -712,20 +736,24 @@ void scanner_run(const touch_cal_t *cal)
         draw_frame();
         const int pk = peak_column(st.mode == MODE_LIVE);
         const int pkdb = (s_col[pk] - s_floor) / 10;
-        char pkf[16];
+        char pkf[16], status2[64];
+        // two 40-character lines
         if (st.mode == MODE_LIVE) {
             fmt_mhz10(pkf, sizeof pkf,
                       (int32_t)st.mhz * 10 + (pk - DISPLAY_W / 2) * RATE_MSPS[st.rate] * 10 / DISPLAY_W);
-            snprintf(status, sizeof status, "%4lu MHZ %2u MS/S PK %s +%2d DB  %2d.%d FPS",
-                     (unsigned long)st.mhz, RATE_MSPS[st.rate], pkf, pkdb, fps10 / 10, fps10 % 10);
+            snprintf(status, sizeof status, "LIVE %4lu MHZ %2u MS/S A%-2u %4d.%d FPS",
+                     (unsigned long)st.mhz, RATE_MSPS[st.rate], AVGS[st.avg], fps10 / 10, fps10 % 10);
         } else {
             const band_t *bd = &BANDS[st.band];
             const int32_t span = (bd->hi - bd->lo) * 1000;
             fmt_mhz10(pkf, sizeof pkf, (bd->lo * 1000 + (int32_t)((int64_t)(2 * pk + 1) * span / (2 * DISPLAY_W))) / 100);
-            snprintf(status, sizeof status, "PAN %u-%u PK %s +%2d DB  %2d.%d SWEEP/S   ",
-                     bd->lo, bd->hi, pkf, pkdb, fps10 / 10, fps10 % 10);
+            snprintf(status, sizeof status, "PAN %u-%u %2dLO A%u %3d.%d SW/S",
+                     bd->lo, bd->hi, s_plan_n, PAN_AVGS[st.pavg], fps10 / 10, fps10 % 10);
         }
+        snprintf(status2, sizeof status2, "PEAK %s MHZ %+3d DB%s", pkf, pkdb,
+                 st.paused ? "   PAUSED" : "         ");
         display_text(0, STATUS_Y, status, COLOR_YELLOW, COLOR_BLACK, 1);
+        display_text(0, STATUS_Y + 8, status2, COLOR_CYAN, COLOR_BLACK, 1);
         const int64_t t3 = esp_timer_get_time();
         t_draw += t3 - t2;
 
@@ -754,6 +782,8 @@ void scanner_run(const touch_cal_t *cal)
             memset(&pt, 0, sizeof pt);
             retunes_win = s_retunes;
         }
-        vTaskDelay(1);   // single core: always yield
+        // Single core: each frame already blocks on the display DMA; a tick
+        // delay every few frames also lets lower-priority tasks run.
+        if ((frames & 3) == 0) vTaskDelay(1);
     }
 }

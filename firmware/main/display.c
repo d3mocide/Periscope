@@ -19,14 +19,18 @@
 
 static const char *TAG = "display";
 
-// Panel settings. Orientation, colour order and inversion are bench-tuned;
-// see WORKLOG.md for what was observed.
+// Panel settings. Colour order and inversion are bench-tuned; see WORKLOG.md.
+// Landscape (P0-P3) was swap-XY + mirror-X. Portrait is the panel's native
+// address order (variant 0) or the same mirrored in both axes (variant 1).
 #define LCD_PCLK_HZ     (40 * 1000 * 1000)
 #define LCD_INVERT      false   // bench 2026-12-23: true inverted every colour
 #define LCD_BGR         false
-#define LCD_SWAP_XY     true
-#define LCD_MIRROR_X    true
-#define LCD_MIRROR_Y    false
+#define LCD_ROWS        320     // frame memory rows (ST7789 240x320)
+
+// ST7789 commands not wrapped by esp_lcd
+#define CMD_NORON       0x13    // normal display mode (scroll off)
+#define CMD_VSCRDEF     0x33    // vertical scroll definition: TFA, VSA, BFA
+#define CMD_VSCRSADD    0x37    // vertical scroll start address
 
 // One strip of pixels per transfer: full width x 16 rows (10 KiB).
 #define STRIP_ROWS      16
@@ -36,6 +40,8 @@ static esp_lcd_panel_io_handle_t s_io;
 static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_done;
 static uint16_t *s_strip;   // DMA-capable, internal RAM, on the heap
+static int s_variant;
+static int s_sc_m0, s_sc_h, s_sc_vsp;   // scroll area in frame-memory rows, start pointer
 
 static bool on_color_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *e, void *ctx)
 {
@@ -98,8 +104,8 @@ esp_err_t display_init(void)
     if (err == ESP_OK) err = esp_lcd_panel_reset(s_panel);   // software reset (no reset GPIO)
     if (err == ESP_OK) err = esp_lcd_panel_init(s_panel);
     if (err == ESP_OK) err = esp_lcd_panel_invert_color(s_panel, LCD_INVERT);
-    if (err == ESP_OK) err = esp_lcd_panel_swap_xy(s_panel, LCD_SWAP_XY);
-    if (err == ESP_OK) err = esp_lcd_panel_mirror(s_panel, LCD_MIRROR_X, LCD_MIRROR_Y);
+    if (err == ESP_OK) err = esp_lcd_panel_swap_xy(s_panel, false);
+    if (err == ESP_OK) err = esp_lcd_panel_mirror(s_panel, s_variant != 0, s_variant != 0);
     if (err == ESP_OK) err = esp_lcd_panel_disp_on_off(s_panel, true);
     bus_unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "panel init");
@@ -108,6 +114,85 @@ esp_err_t display_init(void)
     display_backlight(true);
     ESP_LOGI(TAG, "ST7789 up: %dx%d, pclk %d Hz", DISPLAY_W, DISPLAY_H, LCD_PCLK_HZ);
     return ESP_OK;
+}
+
+static void tx_param(int cmd, const uint8_t *data, int len)
+{
+    esp_lcd_panel_io_tx_param(s_io, cmd, data, len);
+}
+
+void display_scroll_off(void)
+{
+    bus_lock();
+    const uint8_t def[6] = { 0, 0, LCD_ROWS >> 8, LCD_ROWS & 0xff, 0, 0 };
+    tx_param(CMD_VSCRDEF, def, 6);
+    const uint8_t sa[2] = { 0, 0 };
+    tx_param(CMD_VSCRSADD, sa, 2);
+    tx_param(CMD_NORON, NULL, 0);
+    s_sc_h = 0;
+    bus_unlock();
+}
+
+void display_set_variant(int v)
+{
+    display_scroll_off();
+    bus_lock();
+    s_variant = v ? 1 : 0;
+    esp_lcd_panel_mirror(s_panel, s_variant != 0, s_variant != 0);
+    bus_unlock();
+    display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
+}
+
+int display_variant(void)
+{
+    return s_variant;
+}
+
+// Screen row <-> frame-memory row. Variant 1 mirrors rows.
+static inline int mem_row(int y)
+{
+    return s_variant ? LCD_ROWS - 1 - y : y;
+}
+
+void display_scroll_area(int top, int height)
+{
+    if (height <= 0 || top < 0 || top + height > LCD_ROWS) return;
+    // in frame-memory rows: variant 0 keeps the screen order, variant 1 flips it
+    s_sc_m0 = s_variant ? LCD_ROWS - top - height : top;
+    s_sc_h = height;
+    s_sc_vsp = s_sc_m0;
+    const int tfa = s_sc_m0, bfa = LCD_ROWS - s_sc_m0 - height;
+    const uint8_t def[6] = { tfa >> 8, tfa & 0xff, height >> 8, height & 0xff, bfa >> 8, bfa & 0xff };
+    const uint8_t sa[2] = { s_sc_vsp >> 8, s_sc_vsp & 0xff };
+    bus_lock();
+    tx_param(CMD_VSCRDEF, def, 6);
+    tx_param(CMD_VSCRSADD, sa, 2);
+    bus_unlock();
+}
+
+// The panel shows frame-memory row m0 + ((L - m0) + (vsp - m0)) mod h at scan
+// line L of the area. Variant 0: the screen's top row of the area is scan line
+// m0, so a new row goes into the row before vsp and vsp steps back. Variant 1:
+// the screen's top is scan line m0 + h - 1, so the new row goes into vsp (the
+// oldest row) and vsp steps forward.
+void display_scroll_push(const uint16_t *row_be)
+{
+    if (!s_sc_h) return;
+    int m;
+    if (s_variant == 0) {
+        s_sc_vsp = s_sc_m0 + (s_sc_vsp - s_sc_m0 + s_sc_h - 1) % s_sc_h;
+        m = s_sc_vsp;
+    } else {
+        m = s_sc_vsp;
+        s_sc_vsp = s_sc_m0 + (s_sc_vsp - s_sc_m0 + 1) % s_sc_h;
+    }
+    const int y = mem_row(m);   // the screen row that addresses frame-memory row m
+    bus_lock();
+    memcpy(s_strip, row_be, DISPLAY_W * 2);
+    blit(0, y, DISPLAY_W, 1, s_strip);
+    const uint8_t sa[2] = { s_sc_vsp >> 8, s_sc_vsp & 0xff };
+    tx_param(CMD_VSCRSADD, sa, 2);
+    bus_unlock();
 }
 
 void display_fill(int x, int y, int w, int h, uint16_t color)
@@ -134,22 +219,30 @@ int display_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scal
     if (scale < 1) scale = 1;
     const int cw = (FONT_W + 1) * scale;   // one blank column between glyphs
     const int ch = (FONT_H + 1) * scale;   // one blank row below
-    if (cw * ch > STRIP_PIXELS) {
+    int n = 0;
+    while (s[n] && x + (n + 1) * cw <= DISPLAY_W) n++;   // glyphs that fit on the line
+    if (n == 0 || cw * ch > STRIP_PIXELS) {
         return x;
     }
     const uint16_t f = swap16(fg), b = swap16(bg);
+    // as many glyphs per transfer as fit in the strip (a whole line, usually)
+    const int per = STRIP_PIXELS / (cw * ch);
     bus_lock();
-    for (; *s && x + cw <= DISPLAY_W; s++, x += cw) {
+    for (int i = 0; i < n; i += per) {
+        const int k = (n - i < per) ? n - i : per, w = k * cw;
         for (int py = 0; py < ch; py++) {
-            for (int px = 0; px < cw; px++) {
-                bool on = font5x7_pixel(*s, px / scale, py / scale);
-                s_strip[py * cw + px] = on ? f : b;
+            uint16_t *row = s_strip + py * w;
+            for (int g = 0; g < k; g++) {
+                const char c = s[i + g];
+                for (int px = 0; px < cw; px++) {
+                    row[g * cw + px] = font5x7_pixel(c, px / scale, py / scale) ? f : b;
+                }
             }
         }
-        blit(x, y, cw, ch, s_strip);
+        blit(x + i * cw, y, w, ch, s_strip);
     }
     bus_unlock();
-    return x;
+    return x + n * cw;
 }
 
 void display_render(int x, int y, int w, int h, display_row_fn fn, void *ctx)

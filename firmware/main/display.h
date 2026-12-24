@@ -1,13 +1,14 @@
-// ST7789 2.8" 240x320 panel on the shared SPI bus, used in landscape
-// (320 wide x 240 high). All calls take the bus lock themselves.
+// ST7789 2.8" 240x320 panel on the shared SPI bus, used in portrait
+// (240 wide x 320 high, USB ports at the bottom). All calls take the bus lock
+// themselves.
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
 
-#define DISPLAY_W 320
-#define DISPLAY_H 240
+#define DISPLAY_W 240
+#define DISPLAY_H 320
 
 // RGB565 helpers
 #define RGB565(r, g, b) ((uint16_t)((((r) & 0xf8) << 8) | (((g) & 0xfc) << 3) | ((b) >> 3)))
@@ -22,6 +23,18 @@
 
 // Requires the SPI bus to be initialised already.
 esp_err_t display_init(void);
+// Portrait address mode: 0 = no mirroring, 1 = mirrored in both axes (the same
+// picture turned 180 degrees). Which one is upright with the USB ports at the
+// bottom is settled on the bench (main.c orientation check). Clears the screen
+// and turns scrolling off.
+void display_set_variant(int v);
+int display_variant(void);
+// Hardware vertical scroll over rows [top, top + height) of the screen. The
+// rest of the screen stays fixed. Newest row at the top, older rows move down.
+void display_scroll_area(int top, int height);
+// Writes one row (DISPLAY_W big-endian pixels) as the new top row.
+void display_scroll_push(const uint16_t *row_be);
+void display_scroll_off(void);
 void display_backlight(bool on);
 void display_fill(int x, int y, int w, int h, uint16_t color);
 // Byte-swapped RGB565, the order the panel takes over SPI (for row callbacks).
