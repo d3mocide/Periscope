@@ -33,16 +33,15 @@ Third-party font bitmap tables
 ================================================================================
 
 --------------------------------------------------------------------------------
-Chakra Petch & IBM Plex Mono (rasterized bitmap tables)
+Chakra Petch Bold and IBM Plex Mono Medium (rasterised bitmap tables)
 --------------------------------------------------------------------------------
-License: SIL Open Font License 1.1 (OFL-1.1)
+License: SIL Open Font License 1.1 (OFL-1.1). Full text: LICENSES/OFL-1.1.txt
 
-Pre-rasterized 1-bit ASCII bitmap glyph tables in firmware/main/obs_fonts.c
-(shared from sibling MIT project Oscilla) are generated from:
-  * Chakra Petch Bold (Copyright 2018 The Chakra Petch Project Authors,
-    Cadson Demak)
-  * IBM Plex Mono Medium (Copyright 2017 IBM Corp.)
+  Copyright 2018 The Chakra Petch Project Authors (https://github.com/m4rc1e/Chakra-Petch.git)
+  Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
-Both fonts are licensed under the SIL Open Font License 1.1. No font source
-files are modified; the generated bitmap tables are used solely to render
-Periscope's display typography.
+firmware/main/obs_fonts.c holds 1-bit ASCII (0x20-0x7E) bitmap glyph tables
+rasterised from these fonts (shared from the sibling MIT project Oscilla).
+The tables are a Modified Version under the OFL and stay under the OFL, not
+MIT. They are not presented to users under the Reserved Font Name "Plex";
+the source comments name the original fonts only to credit them.

@@ -4,6 +4,38 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Public repo; audit fixes
+
+**Why:** Will made the repo public (github.com/d3mocide/periscope). The spec
+author's pre-publish audit (docs/CLEAN-ROOM.md, "Audits") found no copied
+expression and asked for three fixes.
+
+**What:**
+- **Publishing:**
+  - The commit emails were rewritten to the GitHub noreply address before the
+    first push, so hashes from before 2026-12-24 in this log no longer match.
+  - Pages serves the flasher at https://d3frag.net/periscope/ (the account's
+    custom domain). The first CI run built and deployed it; the live
+    manifest, image and ESP Web Tools 10.5.2 load over https.
+- **Fonts:** `LICENSES/OFL-1.1.txt` has the OFL text and both copyright lines
+  (taken from the Google Fonts `OFL.txt` files). NOTICE points to it and says
+  the bitmap tables stay under the OFL. "Plex" appears only in source comments
+  that credit the font, never on screen.
+- **check_no_tx.py** now fails if `app_main` is missing from the symbols or
+  `firmware/main` has no sources, so a wrong path can't pass. Tested: the
+  firmware ELF passes; the bootloader ELF and a missing file fail.
+- **DC calibration removed:** `dc_cal_impl`, `capture_dc_cal`, the two
+  `--wrap` linker hooks, the `dccal` command and the `dccal_fresh` /
+  `rxdc_calls` fields in `@CAP`. It never helped (ROADMAP P1), and it was the
+  code closest to prior work. The stock PHY calibration is untouched.
+
+**Bench after the removal:** no `__wrap_phy` symbols in the ELF, check_no_tx OK,
+`_bss_end` 0x4081e360. Live 49.9 fps, pan 5G 5.8 and 2.4 22.8 sweeps/s, Find
+65 fps. dsptest floors are equal; the only gap is the known 80 MS/s
+out-of-band quantization bins.
+
+---
+
 ## 2026-12-25 — Diamond-rectangle tags, 5 selectable themes with color waves, dropped RX-only clutter
 
 **Why:** Will liked the Avionics Graphite + Plasma Amber direction, and asked

@@ -10,7 +10,7 @@ Wi-Fi and Bluetooth stacks can decode: microwave ovens, video links, hopping
 remotes and plain carriers show up too. Everything runs on the handheld
 itself; no PC or phone is needed.
 
-**[Flash it from your browser →](https://d3mocide.github.io/periscope/)**
+**[Flash it from your browser →](https://d3frag.net/periscope/)**
 (Chrome or Edge on a desktop)
 
 ## Status
@@ -91,7 +91,7 @@ ESP32, which has no capture path Periscope can use
 
 ### From the browser
 
-1. Open the [web flasher](https://d3mocide.github.io/periscope/) in Chrome or
+1. Open the [web flasher](https://d3frag.net/periscope/) in Chrome or
    Edge.
 2. Plug the board in with a USB-C data cable and click **Connect**.
 3. Choose **Install**. On first boot the board asks for a touch calibration.
@@ -131,7 +131,7 @@ Replies start with `@`.
 | `pandump`, `hold`, `holdclr` | Dump panorama columns; peak hold |
 | `tap <x> <y>`, `drag <dx>` | Inject touch for testing |
 | `heap`, `tasks` | Memory and task stack use |
-| `dsptest`, `panfft`, `dccal`, `rd`, `pp`, `rxon`, `ping` | Diagnostics |
+| `dsptest`, `panfft`, `rd`, `pp`, `rxon`, `ping` | Diagnostics |
 
 `tools/periscope_cap.py` pulls a raw capture to the PC for plotting. Captures
 stay on your machine; they never go in the repo.
@@ -168,4 +168,6 @@ Full licence details: [NOTICE](NOTICE).
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The font bitmap tables in
+`firmware/main/obs_fonts.c` stay under the SIL Open Font License 1.1, see
+[LICENSES/OFL-1.1.txt](LICENSES/OFL-1.1.txt).

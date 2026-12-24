@@ -48,12 +48,20 @@ def check_sources(src_dir: Path) -> list:
 def main() -> int:
     nm, elf = sys.argv[1], sys.argv[2]
     src = Path(__file__).resolve().parent.parent / "firmware"
+    if not any((src / "main").glob("*.c")):
+        print(f"check_no_tx: FAIL, no sources found in {src / 'main'}", file=sys.stderr)
+        return 1
     bad = [b for d in ("main", "components") for b in check_sources(src / d)]
     if bad:
         print("check_no_tx: FAIL, banned call in our sources:\n  " + "\n  ".join(bad), file=sys.stderr)
         return 1
     out = subprocess.run([nm, "--defined-only", elf], capture_output=True, text=True, check=True).stdout
-    found = sorted({line.split()[-1] for line in out.splitlines() if line.split() and line.split()[-1] in BANNED})
+    symbols = {line.split()[-1] for line in out.splitlines() if line.split()}
+    # A wrong ELF or nm path must not pass as "nothing banned found".
+    if "app_main" not in symbols:
+        print(f"check_no_tx: FAIL, app_main not in the symbols of {elf}; wrong file or nm?", file=sys.stderr)
+        return 1
+    found = sorted(symbols & BANNED)
     if found:
         print("check_no_tx: FAIL, transmit functions linked: " + ", ".join(found), file=sys.stderr)
         return 1

@@ -1,5 +1,5 @@
 // 1-bit flash bitmap font tables (Chakra Petch Bold 12/16/20, IBM Plex Mono 11).
-// Pre-rasterized ASCII 0x20-0x7E, SIL OFL 1.1 (see NOTICE). Stored in flash (.rodata).
+// Pre-rasterized ASCII 0x20-0x7E, SIL OFL 1.1 (see NOTICE and LICENSES/OFL-1.1.txt). Stored in flash (.rodata).
 #include "obs_fonts.h"
 
 

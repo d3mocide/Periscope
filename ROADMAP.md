@@ -31,8 +31,8 @@ and read back, and the pin table updated with bench tags. **Met 2026-12-23**
 - [x] Per-frequency DC calibration (spec §10) checked on our PHY library.
   **Evaluated 2026-12-23: no measurable improvement.** It runs per R-3 (wrapper
   verified, receiver alive after the retune), but the spike stays at 23–28 dB.
-  The `dccal` console command stays for experiments and never runs
-  automatically: each run is a D-6 emission with no benefit. **The fix is the
+  The code and the `dccal` command were removed on 2026-12-24 after the
+  pre-publish audit: no benefit, and the code closest to prior work. **The fix is the
   software DC blocker** (19–32 dB down to ≤ 0 dB over neighbouring bins).
 - [ ] Optional, later: hardware DC-DAC steering (spec §10.3). Needs manual gain
   (spec open question 3).
