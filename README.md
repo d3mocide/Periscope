@@ -13,6 +13,9 @@ itself; no PC or phone is needed.
 **[Flash it from your browser →](https://d3frag.net/periscope/)**
 (Chrome or Edge on a desktop)
 
+![Periscope portrait screens: Home, Live, Panorama, Find](docs/screenshots/hero-portrait.png)
+*Home, Live scope, 2.4 GHz Panorama and Find in portrait (240×320). Rendered directly from the firmware UI code with simulated traces.*
+
 ## Status
 
 Working on the NM-CYD-C5: live spectrum and waterfall, the wide-band
@@ -44,6 +47,17 @@ signal classification and FPV drone detection (P5). See
   Find beeps and LED, portrait or landscape, rotate 180°, touch calibration.
   Settings are kept across power cycles.
 - **System screen:** uptime, free memory, firmware version.
+
+### Screenshots
+
+![Periscope landscape screens: Home, Live, Panorama](docs/screenshots/landscape.png)
+*Landscape layout (320×240) with the control column along the right edge.*
+
+![Periscope five colour themes and waterfall waves](docs/screenshots/themes.png)
+*All five built-in themes and matching waterfall ramps: Amber, Phosphor, Cobalt, Crimson and Mono.*
+
+![Periscope boot self-test, settings and system screens](docs/screenshots/system.png)
+*Boot self-test, Settings (with live theme colour-wave swatch) and System info.*
 
 ### Controls
 
