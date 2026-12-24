@@ -54,7 +54,7 @@ ESPsoup firmware at its 2026-10-14 head.
 | `0x600a9018` | packing / lane select | four 6-bit lane fields at bits 0, 6, 12, 18, plus an enable at bit 24. **For plain I/Q: lanes 24, 25, 26, 27, and bit 24 set.** | `[Espressif binary]` `[ESPsoup source]` |
 | `0x600a9c04` | dump clock enables | **write `0xFFFFFFFF`** before arming. Without it the engine doesn't run (see §3.1) | `[Espressif binary]` `[ESPsoup source]` |
 | `0x600a0800` | (unnamed) | **OR in `0x00000004`** (bit 2) before arming. Meaning unknown; the vendor sequence always does it | `[Espressif binary]` `[ESPsoup source]` |
-| `0x600a20b4` | "source-15 gate" (BT block) | bit 0 must be clear for source 15. Every access stalls the bus for about 0.82 ms unless the BT modem clock is on. The bit is clear after boot and stays clear, so check it once per boot. | `[ESPsoup docs]` `[esp-sdr source]` `[Espressif binary]` |
+| `0x600a20b4` | "source-15 gate" (BT block) | bit 0 must be clear for source 15. Every access stalls the bus for about 0.82 ms unless the BT modem clock is on. Bench and ESPsoup both find it clear at boot and never set later, so one check per boot is enough. | `[ESPsoup docs]` `[esp-sdr source]` `[Espressif binary]` |
 
 - **Correction (2026-12-23):** an earlier version of this spec said to do the
   whole capture inside a critical section. That came from ESP-SDR's C3
@@ -84,7 +84,7 @@ ESPsoup's direct engine does the same writes in nearly the same order
 5. Control: bits 0–16 = **n** (the number of samples), with enable (bit 31),
    bit 17 and bits 20–21 all clear.
 6. Packing (`0x600a9018`): set the low 24 bits to
-   `24 | 25<<6 | 26<<12 | 27<<18` (= `0x006C1658`), then set bit 24.
+   `24 | 25<<6 | 26<<12 | 27<<18` (= `0x006DA658`; an earlier version of this spec printed `0x006C1658`, which was a slip), then set bit 24.
 7. Owner: clear bits 8–11 and bit 16, then set `0x200` (bank 1), plus
    `0x10000` for the upper half (`0x40830000`). The vendor call always uses
    the upper half. Follow with a memory fence and a read-back of the owner
@@ -219,8 +219,8 @@ transmit are in **bold**.
 ## 10. DC calibration per frequency (PHY-version-specific)
 
 Remeasure DC offsets at every new frequency. Keep the start-up IQ-imbalance
-correction and never re-run it, because **loopback IQ calibration emits a tone
-through the antenna**. `[esp-sdr docs]`
+correction and never re-run it: the IQ calibration works by **transmitting a test
+tone** and measuring it in loopback, so re-running it emits. `[esp-sdr source]`
 
 C5 sequence `[esp-sdr source]`, against esp-phy-lib `e294ff0` (**unverified on
 `5695f4f`**):

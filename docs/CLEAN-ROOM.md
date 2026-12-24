@@ -35,3 +35,26 @@ and looks.
 - Firmware sessions start fresh, read `AGENTS.md`, and are told not to fetch or
   open the projects listed in `NOTICE`.
 - This is a good-faith process and a paper trail, not a legal opinion.
+
+## Audits
+
+### 2026-12-24, before the repository went public
+
+Done by the spec-author session (it has read the GPL sources, so it can
+compare; it reported findings and edited no firmware).
+
+- **Method:** every file in `firmware/`, `tools/` and `web/`, and the spec
+  documents, compared against ESP-SDR, ESPsoup (both repos) and CYM as
+  normalised token runs (case-folded, comment markers removed), at 20, 12, 10
+  and 8 tokens. Every match was read by hand.
+- **Firmware, tools and web flasher:** no copied expression. Matches are include
+  lists, HTML and CI boilerplate, the esp-web-tools manifest format, and common
+  C or numpy idioms. The only matches longer than idioms are the two PHY call
+  sequences in `capture.c` (the post-tune sequence and the §10 DC calibration).
+  They follow the spec, which gives them as facts. Each is the only way to
+  express that series of calls.
+- **Spec:** two phrases were close to GPL text (an ESP-SDR source comment and an
+  ESPsoup doc sentence). Both were reworded, and one provenance tag was
+  corrected. The pack-register hex was also fixed (`0x006DA658`).
+- **Not covered:** this is a textual comparison. It does not prove independent
+  creation; the process above and the git history are the record of that.

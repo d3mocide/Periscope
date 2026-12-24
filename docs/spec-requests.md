@@ -70,7 +70,7 @@ vendor function's own register writes.
    is one of the `phy_pbus_*` calls; those belong to the tone path only. Also
    check that bit 0 of `0x600a20b4` is clear.
 2. Lanes 24, 25, 26, 27 in the four 6-bit fields of `0x600a9018`
-   (`0x006C1658` in the low 24 bits), then set bit 24.
+   (`0x006DA658` in the low 24 bits; this answer first printed `0x006C1658`, a slip), then set bit 24.
 3. Order: divider → clocks → `0x600a0800` → count → packing → owner →
    source 15 → enable → trigger pulse. The count register takes **n**
    (`adctrig` adds 1 to its argument). Enable (bit 31) goes on only after the
@@ -97,6 +97,7 @@ bench.
   `24 | 25<<6 | 26<<12 | 27<<18` is `0x006DA658`, not `0x006C1658` as §3 and
   §3.1 print. We wrote the formula value; lane read back `0x016DA658` and the
   captures are clean I/Q. Spec author: please fix the hex.
+  *Spec author (2026-12-24): fixed in §3.1 and in the R-2 answer above.*
 - Read-backs after arming: `0x600a9c04` = `0xffe01fff` (bits 13–20 don't stick
   when writing all ones), `0x600a0800` = `0x00000007`, `0x600a20b4` =
   `0x00000000` at first capture.
