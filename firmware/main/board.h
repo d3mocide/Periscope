@@ -18,3 +18,29 @@
 #ifndef BOARD_SPI_SHARED
 #define BOARD_SPI_SHARED 0
 #endif
+#ifndef BOARD_CONSOLE_USJ
+#define BOARD_CONSOLE_USJ 0
+#endif
+#ifndef BOARD_TOUCH_BITBANG
+#define BOARD_TOUCH_BITBANG 0
+#endif
+#ifndef BOARD_LED_RGB3
+#define BOARD_LED_RGB3 0
+#endif
+#ifndef BOARD_LCD_INVERT
+#define BOARD_LCD_INVERT 0
+#endif
+#ifndef BOARD_LCD_MIRROR_X
+#define BOARD_LCD_MIRROR_X 0
+#endif
+#ifndef BOARD_LCD_BGR
+#define BOARD_LCD_BGR 0
+#endif
+// Landscape keeps the waterfall rows in PSRAM (display.c), so it needs PSRAM.
+#define BOARD_HAS_LANDSCAPE BOARD_HAS_PSRAM
+// Large, rarely touched buffers: PSRAM where there is some, else the heap.
+#if BOARD_HAS_PSRAM
+#define BOARD_BIG_CAPS MALLOC_CAP_SPIRAM
+#else
+#define BOARD_BIG_CAPS MALLOC_CAP_DEFAULT
+#endif

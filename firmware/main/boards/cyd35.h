@@ -1,8 +1,8 @@
 // ESP32-32E 3.5" (E32R35T) board layer (Periscope Lite).
 // Pins: LCDwiki "3.5inch ESP32-32E Display"
 // (https://www.lcdwiki.com/3.5inch_ESP32-32E_Display, oldid 5645), the vendor
-// page for this SKU. Every pin here is UNVERIFIED until
-// docs/hardware/esp32-lite-boards.md carries a bench tag.
+// page for this SKU. A pin is UNVERIFIED unless tagged "bench"; see the bench
+// log in docs/hardware/esp32-lite-boards.md.
 #pragma once
 
 #include "driver/gpio.h"
@@ -13,6 +13,9 @@
 #define BOARD_PANEL_W       320
 #define BOARD_PANEL_H       480
 #define BOARD_LCD_NAME      "ST7796"
+#define BOARD_LCD_INVERT    0            // bench 2026-12-24: 1 inverted every colour
+#define BOARD_LCD_BGR       1            // check once inversion is right
+#define BOARD_LCD_MIRROR_X  1            // bench 2026-12-24: unmirrored, the picture was mirrored
 #define BOARD_SPI_SHARED    0
 #define BOARD_HAS_PSRAM     0
 #define BOARD_LED_RGB3      1            // common anode, low = on
@@ -21,12 +24,12 @@
 
 // Display + touch on HSPI's own pins. Reset is tied to EN.
 #define PIN_LCD_HOST        SPI2_HOST
-#define PIN_LCD_SCK         GPIO_NUM_14  // UNVERIFIED
-#define PIN_LCD_MOSI        GPIO_NUM_13  // UNVERIFIED
-#define PIN_LCD_MISO        GPIO_NUM_12  // UNVERIFIED (strapping pin)
-#define PIN_LCD_CS          GPIO_NUM_15  // UNVERIFIED
-#define PIN_LCD_DC          GPIO_NUM_2   // UNVERIFIED
-#define PIN_LCD_BL          GPIO_NUM_27  // UNVERIFIED, high = on
+#define PIN_LCD_SCK         GPIO_NUM_14  // bench 2026-12-24
+#define PIN_LCD_MOSI        GPIO_NUM_13  // bench 2026-12-24
+#define PIN_LCD_MISO        GPIO_NUM_12  // bench 2026-12-24 (strapping pin)
+#define PIN_LCD_CS          GPIO_NUM_15  // bench 2026-12-24
+#define PIN_LCD_DC          GPIO_NUM_2   // bench 2026-12-24
+#define PIN_LCD_BL          GPIO_NUM_27  // bench 2026-12-24, high = on
 #define PIN_LCD_BL_ON       1
 #define PIN_SPI_HOST        PIN_LCD_HOST // the touch device sits on this bus
 #define PIN_TOUCH_CS        GPIO_NUM_33  // UNVERIFIED
@@ -34,10 +37,10 @@
 
 // microSD on VSPI.
 #define PIN_SD_HOST         SPI3_HOST
-#define PIN_SD_SCK          GPIO_NUM_18  // UNVERIFIED
-#define PIN_SD_MOSI         GPIO_NUM_23  // UNVERIFIED
-#define PIN_SD_MISO         GPIO_NUM_19  // UNVERIFIED
-#define PIN_SD_CS           GPIO_NUM_5   // UNVERIFIED
+#define PIN_SD_SCK          GPIO_NUM_18  // bench 2026-12-24
+#define PIN_SD_MOSI         GPIO_NUM_23  // bench 2026-12-24
+#define PIN_SD_MISO         GPIO_NUM_19  // bench 2026-12-24
+#define PIN_SD_CS           GPIO_NUM_5   // bench 2026-12-24
 
 #define PIN_BOOT_BTN        GPIO_NUM_0   // UNVERIFIED
 

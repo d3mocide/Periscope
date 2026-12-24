@@ -1,9 +1,10 @@
 // Periscope: boot self-test (display, PSRAM, touch, SD, extras, radio,
 // capture, console) on the boot screen, then the scanner. Display, polled
-// touch and SD share one SPI bus behind one lock.
+// touch and SD sit behind one bus lock, on one SPI bus (C5) or two (Lite).
 #include <stdio.h>
 
 #include "board_pins.h"
+#include "chip.h"
 #include "boot.h"
 #include "bus_lock.h"
 #include "capture.h"
@@ -30,13 +31,13 @@
 
 static const char *TAG = "periscope";
 
-// Section ends from the linker (see components/bank1_guard).
+// Section ends from the linker (see components/capture_guard).
 extern int _iram_end, _data_end, _noinit_end, _bss_end;
 
 static void log_section_ends(void)
 {
-    ESP_LOGI(TAG, "statics: _iram_end=%p _data_end=%p _noinit_end=%p _bss_end=%p (limit 0x40820000)",
-             &_iram_end, &_data_end, &_noinit_end, &_bss_end);
+    ESP_LOGI(TAG, "%s on %s: _iram_end=%p _data_end=%p _noinit_end=%p _bss_end=%p (limits: capture_guard)",
+             BOARD_NAME, CHIP_NAME, &_iram_end, &_data_end, &_noinit_end, &_bss_end);
 }
 
 static esp_err_t spi_bus_up(void)
@@ -50,14 +51,28 @@ static esp_err_t spi_bus_up(void)
         gpio_set_level(cs[i], 1);
     }
     spi_bus_config_t bus = {
-        .sclk_io_num = PIN_SPI_SCK,
-        .mosi_io_num = PIN_SPI_MOSI,
-        .miso_io_num = PIN_SPI_MISO,
+        .sclk_io_num = PIN_LCD_SCK,
+        .mosi_io_num = PIN_LCD_MOSI,
+        .miso_io_num = PIN_LCD_MISO,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
         .max_transfer_sz = PANEL_W * 16 * 2 + 8,
     };
-    return spi_bus_initialize(PIN_SPI_HOST, &bus, SPI_DMA_CH_AUTO);
+    esp_err_t err = spi_bus_initialize(PIN_LCD_HOST, &bus, SPI_DMA_CH_AUTO);
+#if !BOARD_SPI_SHARED
+    if (err == ESP_OK) {
+        spi_bus_config_t sd = {
+            .sclk_io_num = PIN_SD_SCK,
+            .mosi_io_num = PIN_SD_MOSI,
+            .miso_io_num = PIN_SD_MISO,
+            .quadwp_io_num = -1,
+            .quadhd_io_num = -1,
+            .max_transfer_sz = 4096,
+        };
+        err = spi_bus_initialize(PIN_SD_HOST, &sd, SPI_DMA_CH_AUTO);
+    }
+#endif
+    return err;
 }
 
 #define LED_LEVEL 40   // WS2812 is very bright; 40/255 is plenty
@@ -81,7 +96,7 @@ static esp_err_t capture_check(char *detail, size_t n)
     const uint32_t *words;
     cap_info_t info;
     capture_lock();
-    esp_err_t err = capture_snapshot_fast(2, count, &words, &info);
+    esp_err_t err = capture_snapshot_fast(CHIP_SCAN_DIV, count, &words, &info);
     const int blocks = err == ESP_OK ? dsp_spectrum(words, count, db) : 0;
     capture_unlock();
     if (err != ESP_OK) return err;
@@ -94,6 +109,7 @@ static esp_err_t capture_check(char *detail, size_t n)
 
 static esp_err_t psram_check(char *detail, size_t n)
 {
+    if (!BOARD_HAS_PSRAM) return ESP_ERR_NOT_SUPPORTED;
     const size_t total = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
     if (!total) return ESP_ERR_NOT_FOUND;
     // write and read back a pattern through 64 KB
@@ -140,11 +156,14 @@ void app_main(void)
     boot_begin(BOOT_STEPS);
     boot_message("HOLD BOOT AT RESET TO RECALIBRATE TOUCH", COLOR_GREY);
     boot_step("DISPLAY");
-    boot_done_err(disp_err, "ST7789 240X320");
+    if (disp_err == ESP_OK && display_idd3()) snprintf(d, sizeof d, "%s ID %06lX", BOARD_LCD_NAME, (unsigned long)(display_idd3() & 0xffffff));
+    else snprintf(d, sizeof d, "%s %dX%d", BOARD_LCD_NAME, PANEL_W, PANEL_H);
+    boot_done_err(disp_err, d);
 
     boot_step("PSRAM");
     esp_err_t err = psram_check(d, sizeof d);
-    boot_done_err(err, d);
+    if (err == ESP_ERR_NOT_SUPPORTED) boot_done(BOOT_NONE, "NOT FITTED");
+    else boot_done_err(err, d);
 
     boot_step("SETTINGS");
     boot_done(BOOT_OK, settings_get(SET_LAST_MODE, 0xff) == 0xff ? "FIRST BOOT" : "NVS LOADED");
@@ -210,7 +229,7 @@ void app_main(void)
 
     boot_step("CONSOLE");
     esp_err_t con_err = console_start();
-    boot_done_err(con_err, "USB SERIAL");
+    boot_done_err(con_err, BOARD_CONSOLE_USJ ? "USB SERIAL" : "UART0");
 
     ESP_LOGI(TAG, "radio=%s console=%s, heap: internal free %u (largest %u), psram free %u",
              esp_err_to_name(radio_err), esp_err_to_name(con_err),

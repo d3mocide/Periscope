@@ -1,16 +1,23 @@
-// ST7789 2.8" 240x320 panel on the shared SPI bus. Portrait (240 x 320, USB
-// ports at the bottom) or landscape (320 x 240, USB on the right), each in two
-// variants turned 180 degrees from each other. All calls take the bus lock
-// themselves.
+// SPI panel (ST7789 on the C5, ILI9341 / ST7796 on Lite; board.h). Portrait
+// (USB ports at the bottom) or, with PSRAM, landscape (USB on the right), each
+// in two variants turned 180 degrees from each other. All calls take the bus
+// lock themselves.
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
 
-#define PANEL_W       240     // native (portrait) width
-#define PANEL_H       320
-#define DISPLAY_MAX_W 320     // widest screen row in any orientation
+#include "board.h"
+
+#define PANEL_W       BOARD_PANEL_W   // native (portrait) width
+#define PANEL_H       BOARD_PANEL_H
+// widest screen row in any orientation
+#if BOARD_HAS_LANDSCAPE
+#define DISPLAY_MAX_W (PANEL_H > PANEL_W ? PANEL_H : PANEL_W)
+#else
+#define DISPLAY_MAX_W PANEL_W
+#endif
 
 // Screen size in the current orientation.
 int display_w(void);
@@ -31,6 +38,9 @@ int display_h(void);
 
 // Requires the SPI bus to be initialised already.
 esp_err_t display_init(void);
+// Controller ID read at init (RDDID 0x04 and RDID4 0xD3, raw bytes; 0 = none).
+uint32_t display_id04(void);
+uint32_t display_idd3(void);
 // Address mode. Portrait: variant 0 = no mirroring, 1 = mirrored in both axes
 // (the same picture turned 180 degrees); which one is upright with the USB
 // ports at the bottom is settled on the bench (orient.c). Landscape: axes

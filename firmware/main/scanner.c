@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "board_pins.h"
+#include "chip.h"
 #include "capture.h"
 #include "display.h"
 #include "dsp.h"
@@ -45,31 +46,23 @@ static const char *TAG = "scan";
 #define WF_SPAN_DB10      420
 
 // ---- Live mode tables ----
-static const uint8_t RATE_DIV[] = { 0, 1, 2, 3, 5 };          // 80, 40, 20, 10, 4 MS/s
-static const uint8_t RATE_MSPS[] = { 80, 40, 20, 10, 4 };
+static const chip_rate_t RATES[] = CHIP_RATES;              // fastest first (chip.h)
+#define N_RATES ((int)(sizeof RATES / sizeof RATES[0]))
+#define RATE_MSPS(i) (RATES[i].msps)
 static const uint8_t STEPS[] = { 1, 5, 20 };
 static const uint8_t AVGS[] = { 4, 8, 16, 24 };
 
 // ---- Panorama (P3) ----
-typedef struct {
-    uint16_t lo, hi;
-    const char *name;
-} band_t;
-static const band_t BANDS[] = {
-    { 2400, 2500, "2.4" },
-    { 2200, 2650, "2.4W" },
-    { 5150, 5850, "5G" },
-};
-// Where the chip receives at all (spec section 7, measured on one C5 board).
-// The 5 GHz top moved from 5800 to 5850 on 2026-12-24: a laptop AP on
-// channel 165 (5815-5835 MHz) measured the same at forced gain 10-40 as below.
-// Columns outside are drawn as "no data" and no LO is spent on them.
-static const struct { uint16_t lo, hi; } RX_OK[] = { { 2200, 2650 }, { 5180, 5850 } };
+typedef chip_band_t band_t;
+static const band_t BANDS[] = CHIP_BANDS;
+// Where the chip receives at all (chip.h). Columns outside are drawn as
+// "no data" and no LO is spent on them.
+static const chip_range_t RX_OK[] = CHIP_RX_OK;
 static const uint8_t PAN_AVGS[] = { 1, 2, 4, 8 };
-#define PAN_DIV        2        // 20 MS/s
-#define PAN_FS_KHZ     20000
-#define PAN_STEP_KHZ   8000     // LO spacing
-#define PAN_USE_KHZ    9000     // usable |offset| from the LO: flat to +-2 dB (bench), Nyquist spur beyond
+#define PAN_DIV        CHIP_SCAN_DIV
+#define PAN_FS_KHZ     CHIP_SCAN_FS_KHZ
+#define PAN_STEP_KHZ   CHIP_SCAN_STEP_KHZ   // LO spacing
+#define PAN_USE_KHZ    CHIP_SCAN_USE_KHZ    // usable |offset| from the LO
 #define PAN_GUARD_KHZ  250      // the DC blocker's notch around the LO
 
 typedef enum { MODE_LIVE, MODE_PAN, MODE_FIND, MODE_MENU } scan_mode_t;
@@ -87,7 +80,7 @@ typedef struct {
     bool paused;
 } scan_state_t;
 
-static scan_state_t st = { .mode = MODE_LIVE, .mhz = 2437, .rate = 2, .step = 1, .avg = 1, .band = 0, .pavg = 2 };
+static scan_state_t st = { .mode = MODE_LIVE, .mhz = 2437, .rate = CHIP_RATE_DEFAULT, .step = 1, .avg = 1, .band = 0, .pavg = 2 };
 
 // Heap, not statics (bank-1 limit): set up in scanner_run.
 static int16_t *s_db;                       // spectrum, DSP_N (dsp_work_db)
@@ -259,7 +252,7 @@ static void clear_traces(void)
 // ---- Text ----
 static void fmt_mhz10(char *b, size_t n, int32_t mhz10)
 {
-    // tuning is clamped to 2200..5900 MHz, so this always fits
+    // tuning is clamped to CHIP_TUNE_MIN/MAX_MHZ, so this always fits
     snprintf(b, n, "%d.%d", (int)(mhz10 / 10) % 100000, (int)(mhz10 % 10 < 0 ? -(mhz10 % 10) : mhz10 % 10));
 }
 
@@ -311,7 +304,7 @@ static void draw_axis(void)
 {
     char l[16], m[16], r[16];
     if (st.mode == MODE_LIVE) {
-        const int32_t half10 = RATE_MSPS[st.rate] * 5;   // rate/2 in 0.1 MHz
+        const int32_t half10 = RATE_MSPS(st.rate) * 5;   // rate/2 in 0.1 MHz
         fmt_mhz10(l, sizeof l, st.mhz * 10 - half10);
         fmt_mhz10(m, sizeof m, st.mhz * 10);
         fmt_mhz10(r, sizeof r, st.mhz * 10 + half10);
@@ -358,7 +351,7 @@ static void draw_status_header(const char *pkf, int pkdb, int fps10)
     if (st.mode == MODE_LIVE) {
         h.sigil = OBS_SIGIL_WAVE;
         snprintf(pri, sizeof pri, "%lu MHZ", (unsigned long)st.mhz);
-        snprintf(meta, sizeof meta, "%uM A%u", RATE_MSPS[st.rate], AVGS[st.avg]);
+        snprintf(meta, sizeof meta, "%uM A%u", RATE_MSPS(st.rate), AVGS[st.avg]);
         h.primary_color = OBS_YELLOW;
         h.accent_color = st.paused ? OBS_RED : OBS_GREEN;
         h.badge = st.paused ? "PAUSE" : "LIVE";
@@ -413,8 +406,8 @@ static esp_err_t tune(uint32_t mhz)
 
 static void retune(uint32_t mhz)
 {
-    if (mhz < 2200) mhz = 2200;
-    if (mhz > 5900) mhz = 5900;
+    if (mhz < CHIP_TUNE_MIN_MHZ) mhz = CHIP_TUNE_MIN_MHZ;
+    if (mhz > CHIP_TUNE_MAX_MHZ) mhz = CHIP_TUNE_MAX_MHZ;
     st.mhz = mhz;
     esp_err_t err = tune(mhz);
     ESP_LOGI(TAG, "tune %lu MHz: %s", (unsigned long)mhz, esp_err_to_name(err));
@@ -528,14 +521,14 @@ static void leave_find(void)
 
 bool scanner_find(int32_t khz)
 {
-    if (khz < 2200000 || khz > 5900000) return false;
+    if (khz < CHIP_TUNE_MIN_MHZ * 1000 || khz > CHIP_TUNE_MAX_MHZ * 1000) return false;
     s_req_find = khz;
     return true;
 }
 
 bool scanner_set(int rate_idx, int avg_idx)
 {
-    if (rate_idx < 0 || rate_idx >= (int)sizeof RATE_DIV || avg_idx < 0 || avg_idx >= (int)sizeof AVGS) return false;
+    if (rate_idx < 0 || rate_idx >= N_RATES || avg_idx < 0 || avg_idx >= (int)sizeof AVGS) return false;
     s_req_avg = avg_idx;
     s_req_rate = rate_idx;
     return true;
@@ -562,7 +555,7 @@ static int32_t x_to_khz(int x)
     if (st.mode == MODE_PAN) {
         return st.vlo + (int32_t)((int64_t)(2 * x + 1) * (st.vhi - st.vlo) / (2 * COLS));
     }
-    return (int32_t)st.mhz * 1000 + (int32_t)((int64_t)(2 * x + 1 - COLS) * RATE_MSPS[st.rate] * 1000 / (2 * COLS));
+    return (int32_t)st.mhz * 1000 + (int32_t)((int64_t)(2 * x + 1 - COLS) * RATE_MSPS(st.rate) * 1000 / (2 * COLS));
 }
 
 static int peak_column(bool skip_centre);
@@ -626,8 +619,8 @@ static void on_tap(int x, int y)
         case UI_PLUS: {
             const int dir = b == UI_PLUS ? 1 : -1;   // + zooms in
             if (live) {
-                const int r = st.rate + dir;          // the rate table runs 80 -> 4 MS/s
-                if (r >= 0 && r < (int)sizeof RATE_DIV) {
+                const int r = st.rate + dir;          // the rate table runs fastest -> slowest
+                if (r >= 0 && r < N_RATES) {
                     st.rate = r;
                     s_hdr_drawn = 0;
                     draw_axis();
@@ -662,7 +655,7 @@ static void on_tap(int x, int y)
     } else if (ui_in_plot(x, y)) {
         if (st.mode == MODE_LIVE) {
             // centre on the tapped frequency (nearest MHz)
-            const int32_t off10 = (x - COLS / 2) * RATE_MSPS[st.rate] * 10 / COLS;
+            const int32_t off10 = (x - COLS / 2) * RATE_MSPS(st.rate) * 10 / COLS;
             const int32_t mhz = (int32_t)st.mhz + (off10 >= 0 ? (off10 + 5) / 10 : (off10 - 5) / 10);
             if (mhz != (int32_t)st.mhz) retune((uint32_t)mhz);
         } else {
@@ -684,7 +677,7 @@ static void on_drag(int dx)
         view_set((st.vlo + st.vhi) / 2 - (int32_t)((int64_t)dx * span / COLS), span);
         enter_pan();
     } else if (st.mode == MODE_LIVE) {
-        const int32_t mhz = (int32_t)st.mhz - dx * RATE_MSPS[st.rate] / COLS;
+        const int32_t mhz = (int32_t)st.mhz - dx * RATE_MSPS(st.rate) / COLS;
         if (mhz != (int32_t)st.mhz) retune((uint32_t)mhz);
     }
 }
@@ -997,17 +990,17 @@ void scanner_run(touch_cal_t *cal)
     s_cal = cal;
     if (dsp_init() != ESP_OK) ESP_LOGE(TAG, "dsp: no memory");
     s_line = heap_caps_calloc(DISPLAY_MAX_W, 2, MALLOC_CAP_DEFAULT);
-    s_plan = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_plan[0], MALLOC_CAP_SPIRAM);
-    s_plan_lo = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_lo[0], MALLOC_CAP_SPIRAM);
-    s_plan_c0 = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_c0[0], MALLOC_CAP_SPIRAM);
-    s_plan_c1 = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_c1[0], MALLOC_CAP_SPIRAM);
-    s_plan_idle = heap_caps_calloc(PAN_MAX_LO, 1, MALLOC_CAP_SPIRAM);
+    s_plan = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_plan[0], BOARD_BIG_CAPS);
+    s_plan_lo = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_lo[0], BOARD_BIG_CAPS);
+    s_plan_c0 = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_c0[0], BOARD_BIG_CAPS);
+    s_plan_c1 = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_c1[0], BOARD_BIG_CAPS);
+    s_plan_idle = heap_caps_calloc(PAN_MAX_LO, 1, BOARD_BIG_CAPS);
     s_sort = heap_caps_malloc(DISPLAY_MAX_W * sizeof s_sort[0], MALLOC_CAP_DEFAULT);
     s_db = dsp_work_db();
-    s_col = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_col[0], MALLOC_CAP_INTERNAL);
-    s_hold = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_hold[0], MALLOC_CAP_INTERNAL);
-    s_valid = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_valid[0], MALLOC_CAP_INTERNAL);
-    s_pal = heap_caps_calloc(256, sizeof s_pal[0], MALLOC_CAP_INTERNAL);
+    s_col = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_col[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s_hold = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_hold[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s_valid = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_valid[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s_pal = heap_caps_calloc(256, sizeof s_pal[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!s_db || !s_col || !s_hold || !s_valid || !s_pal || !s_line || !s_plan || !s_plan_lo || !s_plan_c0 || !s_plan_c1 || !s_plan_idle || !s_sort) {
         ESP_LOGE(TAG, "scanner: no memory");
         return;
@@ -1158,7 +1151,7 @@ void scanner_run(touch_cal_t *cal)
             cap_info_t info;
             capture_lock();
             if (capture_tuned_mhz() != st.mhz) st.mhz = capture_tuned_mhz();   // host retuned us
-            esp_err_t err = capture_snapshot_fast(RATE_DIV[st.rate], count, &words, &info);
+            esp_err_t err = capture_snapshot_fast(RATES[st.rate].div, count, &words, &info);
             const int64_t t1 = esp_timer_get_time();
             const int blocks = err == ESP_OK ? dsp_spectrum(words, count, s_db) : 0;
             capture_unlock();
@@ -1185,7 +1178,7 @@ void scanner_run(touch_cal_t *cal)
         char pkf[16];
         if (st.mode == MODE_LIVE) {
             fmt_mhz10(pkf, sizeof pkf,
-                      (int32_t)st.mhz * 10 + (pk - COLS / 2) * RATE_MSPS[st.rate] * 10 / COLS);
+                      (int32_t)st.mhz * 10 + (pk - COLS / 2) * RATE_MSPS(st.rate) * 10 / COLS);
         } else {
             fmt_mhz10(pkf, sizeof pkf, x_to_khz(pk) / 100);
         }
@@ -1205,7 +1198,7 @@ void scanner_run(touch_cal_t *cal)
                 ESP_LOGI(TAG, "%d.%d fps over %d frames | per frame: capture %lld us, dsp %lld us, draw %lld us | "
                          "%lu MHz %u MS/s avg %u floor %d.%d dB peak %s +%d dB",
                          fps10 / 10, fps10 % 10, frames, t_cap / frames, t_dsp / frames, t_draw / frames,
-                         (unsigned long)st.mhz, RATE_MSPS[st.rate], AVGS[st.avg], s_floor / 10,
+                         (unsigned long)st.mhz, RATE_MSPS(st.rate), AVGS[st.avg], s_floor / 10,
                          (s_floor < 0 ? -s_floor : s_floor) % 10, pkf, pkdb);
             } else {
                 const int spf = pt.steps / frames;

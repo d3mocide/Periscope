@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 
+#include "board.h"
 #include "display.h"
 #include "obs_gfx.h"
 #include "obs_theme.h"
@@ -54,7 +55,7 @@ void orient_init(void)
 {
     s_up = get_u8(KEY_UP, 0xff);
     s_flip = get_u8(KEY_FLIP, 0) ? 1 : 0;
-    s_land = get_u8(KEY_LAND, 0) ? 1 : 0;
+    s_land = BOARD_HAS_LANDSCAPE && get_u8(KEY_LAND, 0) ? 1 : 0;
     if (s_up != 0xff) s_up &= 1;
     apply();
     ESP_LOGI(TAG, "upright variant %s, flipped %d, %s", s_up == 0xff ? "unknown" : (s_up ? "1" : "0"), s_flip,
@@ -73,7 +74,7 @@ bool orient_landscape(void)
 
 void orient_set_landscape(bool on)
 {
-    s_land = on ? 1 : 0;
+    s_land = on && BOARD_HAS_LANDSCAPE ? 1 : 0;
     set_u8(KEY_LAND, s_land);
     apply();
     ESP_LOGI(TAG, "%s", s_land ? "landscape" : "portrait");

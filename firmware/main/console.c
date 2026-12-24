@@ -7,11 +7,18 @@
 #include <string.h>
 
 #include "capture.h"
+#include "chip.h"
 #include "display.h"
 #include "dsp.h"
 
+#include "board.h"
+#if BOARD_CONSOLE_USJ
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
+#else
+#include "driver/uart.h"
+#include "driver/uart_vfs.h"
+#endif
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -22,7 +29,24 @@
 #include "freertos/task.h"
 
 static const char *TAG = "console";
-static uint32_t *s_buf, *s_best;   // PSRAM, CAP_HALF_WORDS each
+static uint32_t *s_buf, *s_best;   // CAP_HALF_WORDS each: PSRAM, or the heap only while a command runs
+
+// Without PSRAM the two 64 KiB capture copies come from the heap per command.
+static bool bufs_get(bool both)
+{
+    if (BOARD_HAS_PSRAM) return true;
+    if (!s_buf) s_buf = heap_caps_malloc(CAP_HALF_WORDS * 4, MALLOC_CAP_DEFAULT);
+    if (both && !s_best) s_best = heap_caps_malloc(CAP_HALF_WORDS * 4, MALLOC_CAP_DEFAULT);
+    return s_buf && (!both || s_best);
+}
+
+static void bufs_put(void)
+{
+    if (BOARD_HAS_PSRAM) return;
+    heap_caps_free(s_buf);
+    heap_caps_free(s_best);
+    s_buf = s_best = NULL;
+}
 
 static void show(const char *msg)
 {
@@ -60,7 +84,15 @@ static void dump(const cap_info_t *in, const uint32_t *words)
 
 static void heap_line(const char *head);
 
+static void cmd_impl(char *line);
+
 static void cmd(char *line)
+{
+    cmd_impl(line);
+    bufs_put();
+}
+
+static void cmd_impl(char *line)
 {
     char *argv[6] = { 0 };
     int argc = 0;
@@ -74,6 +106,10 @@ static void cmd(char *line)
         uint32_t div = strtoul(argv[1], NULL, 0), n = strtoul(argv[2], NULL, 0);
         int tries = (!strcmp(argv[0], "best") && argc >= 4) ? atoi(argv[3]) : 1;
         if (tries < 1) tries = 1;
+        if (!bufs_get(tries > 1)) {
+            printf("@ERR cap no memory for the capture copies\n");
+            return;
+        }
         cap_info_t info, best = { 0 };
         esp_err_t err = ESP_FAIL;
         bool have = false;
@@ -82,7 +118,7 @@ static void cmd(char *line)
             if (err != ESP_OK) break;   // dump below shows the evidence
             if (!have || info.power > best.power) {
                 best = info;
-                memcpy(s_best, s_buf, CAP_HALF_WORDS * 4);
+                if (tries > 1) memcpy(s_best, s_buf, CAP_HALF_WORDS * 4);
                 have = true;
             }
             if ((i & 7) == 7) vTaskDelay(1);   // single core: let others run
@@ -92,7 +128,7 @@ static void cmd(char *line)
             printf("@ERR cap %s\n", esp_err_to_name(err));
             return;
         }
-        dump(&best, s_best);
+        dump(&best, tries > 1 ? s_best : s_buf);
         char msg[60];
         snprintf(msg, sizeof msg, "CAP %luMHZ DIV%lu N%lu HALF%d CHG%lu %luUS", best.mhz, best.divider,
                  best.count, best.half, best.changed[best.half], best.call_us);
@@ -102,6 +138,10 @@ static void cmd(char *line)
         uint32_t mhz = strtoul(argv[1], NULL, 0), div = strtoul(argv[2], NULL, 0), n = strtoul(argv[3], NULL, 0);
         uint32_t wait = argc >= 5 ? strtoul(argv[4], NULL, 0) : 0;
         cap_info_t info;
+        if (!bufs_get(false)) {
+            printf("@ERR tcap no memory\n");
+            return;
+        }
         capture_lock();
         int64_t t0 = esp_timer_get_time();
         esp_err_t err = capture_tune(mhz);
@@ -119,6 +159,7 @@ static void cmd(char *line)
         uint32_t a = strtoul(argv[1], NULL, 16), v = 0;
         esp_err_t err = capture_read_reg(a, &v);
         printf("@OK rd %08lx=%08lx %s\n", (unsigned long)a, (unsigned long)v, esp_err_to_name(err));
+#if CONFIG_IDF_TARGET_ESP32C5
     } else if (!strcmp(argv[0], "pp") && argc == 3) {
         // read-only hex dump of phy_param bytes (bench diagnostics)
         extern uint8_t phy_param[];
@@ -128,6 +169,7 @@ static void cmd(char *line)
         printf("@OK pp %u", off);
         for (unsigned i = 0; i < len; i++) printf(" %02x", phy_param[off + i]);
         printf("\n");
+#endif
     } else if (!strcmp(argv[0], "rxon")) {
         capture_rx_on();
         printf("@OK rxon\n");
@@ -138,7 +180,7 @@ static void cmd(char *line)
             return;
         }
         uint32_t r = 0;
-        capture_read_reg(0x600a702cu, &r);
+        capture_read_reg(CHIP_REG_RX_GAIN, &r);
         printf("@OK gain set=%d max=%u reg=%08lx\n", capture_gain(), capture_gain_max(), (unsigned long)r);
     } else if (!strcmp(argv[0], "pwr") && argc >= 3) {
         // bench (R-4, spec 7.1 A/B): pwr <mhz> <n> [div]. n captures of 2048 samples at one
@@ -327,15 +369,22 @@ static void console_task(void *arg)
 
 esp_err_t console_start(void)
 {
+#if BOARD_HAS_PSRAM
     s_buf = heap_caps_malloc(CAP_HALF_WORDS * 4, MALLOC_CAP_SPIRAM);
     s_best = heap_caps_malloc(CAP_HALF_WORDS * 4, MALLOC_CAP_SPIRAM);
     ESP_RETURN_ON_FALSE(s_buf && s_best, ESP_ERR_NO_MEM, TAG, "psram");
+#endif
 
+#if BOARD_CONSOLE_USJ
     usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     cfg.tx_buffer_size = 4096;
     cfg.rx_buffer_size = 512;
     ESP_RETURN_ON_ERROR(usb_serial_jtag_driver_install(&cfg), TAG, "usj driver");
     usb_serial_jtag_vfs_use_driver();
+#else
+    ESP_RETURN_ON_ERROR(uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, 512, 4096, 0, NULL, 0), TAG, "uart driver");
+    uart_vfs_dev_use_driver(CONFIG_ESP_CONSOLE_UART_NUM);
+#endif
     setvbuf(stdin, NULL, _IONBF, 0);
 
     // heap low-water log every 5 minutes, from the esp_timer task (no new stack)

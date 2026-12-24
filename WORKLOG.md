@@ -4,6 +4,63 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Lite step 1b/2: ESP32 capture, Lite drivers, both Lite boards running
+
+**Why:** this follows the spec author's step order: the stock 2.8" first
+(display ID, pins, then a raw capture with lane `0x03020100`), then the 3.5".
+
+**What:**
+- **`capture_esp32.c`:** written from `docs/esp32-capture-mechanism.md` §3–§7
+  and §10.
+  - Dump registers, MAC_DUMP_MODE and ADC force.
+  - Tuning: standard-channel `set_chanfreq`, and the off-channel path
+    (capacitor release, `rom_set_rf_freq_offset` in 1/1024 MHz). The 5/6
+    divider below 2210 MHz is in place.
+  - The ROM receive setup, then a single-write gain.
+  - The full sentinel check in `capture_snapshot`, and the guard-word check in
+    the fast path.
+- **`chip.h`:** rates, scan rate, receive range, bands and the gain register,
+  per chip. The ESP32 gets 80, 40 and 16 MS/s, and scans at 16 MS/s
+  (±7 MHz used, 6 MHz LO step: provisional). Its range is 2210–2850 MHz with
+  no 5 GHz. The scanner, Find, menu and console now read these instead of
+  hard-coded C5 values.
+- **Board drivers:**
+  - Panel size, backlight polarity, inversion, BGR and X mirror come from the
+    board header.
+  - A slow-clock ID read (04h and D3h) before panel init.
+  - The SD card on its own SPI host.
+  - Bit-banged XPT2046 touch on the 2.8".
+  - A three-pin common-anode LED on LEDC, and the speaker amp enable.
+  - I2C is skipped when the board has no I2C pins.
+  - UART0 console.
+  - Without PSRAM: no landscape, big buffers on the heap, and the console's
+    64 KiB capture copies allocated per command.
+- **Fix:** buffers allocated with `MALLOC_CAP_INTERNAL` alone can land in the
+  ESP32's 32-bit-only IRAM heap. The palette did, and its 16-bit stores
+  panicked (LoadStoreError). Internal buffers now also ask for
+  `MALLOC_CAP_8BIT`.
+- **CI:** builds c5, cyd28 and cyd35.
+
+**Board mix-up:** the first identification had the two Lite boards' MACs
+swapped. Will saw the "2.8"" build land on the 3.5" (black screen). The 3.5"
+panel's D3h ID read (`00 3b cb 00`, which is 0x7796 shifted one bit) confirms
+it. The docs and the factory backup names are corrected.
+
+**Bench (stock 2.8"; all results in `docs/hardware/esp32-lite-boards.md` and
+`docs/spec-requests.md`):**
+- The capture works as specified. The word layout is confirmed, and bits
+  28–31 hold an extra field. The calibrated gain max is 72.
+- Display, touch, SD, LED and speaker work. Pins are tagged in
+  `boards/cyd28.h`.
+- Live runs at 36 fps, Panorama 2.4 at 18.9 sweeps/s, 2.4W at 5.8 sweeps/s
+  and Find at 45 fps.
+- Free RAM after init is 224,992 B.
+- The 3.5" boots and draws correctly (ST7796, inversion off). The UI is still
+  the 240x320 layout (step 3).
+- C5 regression: Live 49.9 fps, Panorama 5G 5.7 sweeps/s, unchanged.
+
+---
+
 ## 2026-12-24 — Lite step 1: chip and board layers, per-board builds
 
 **Why:** Will started Periscope Lite (D-1 updated), from

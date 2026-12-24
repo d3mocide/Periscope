@@ -11,6 +11,8 @@
 #define BOARD_PANEL_W       240
 #define BOARD_PANEL_H       320
 #define BOARD_LCD_NAME      "ST7789"
+#define BOARD_LCD_INVERT    0      // bench 2026-12-23: inverting flipped every colour
+#define BOARD_LCD_BGR       0
 #define BOARD_SPI_SHARED    1      // display, touch and SD on one bus
 #define BOARD_HAS_PSRAM     1
 #define BOARD_LED_WS2812    1

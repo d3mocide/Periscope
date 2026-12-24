@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "chip.h"
 #include "capture.h"
 #include "display.h"
 #include "dsp.h"
@@ -25,10 +26,10 @@ static const char *TAG = "find";
 #define HIST_Y      (ui()->wf.y)
 #define HIST_H      (ui()->wf.h)
 
-#define F_DIV         2           // 20 MS/s
-#define F_FS_KHZ      20000
+#define F_DIV         CHIP_SCAN_DIV
+#define F_FS_KHZ      CHIP_SCAN_FS_KHZ
 #define F_BLOCKS      4
-#define F_USE_KHZ     9000        // flat passband (P3 bench)
+#define F_USE_KHZ     CHIP_SCAN_USE_KHZ   // flat passband (chip.h)
 #define F_DB10_FULL   500         // bar and history span: 0..50 dB over the floor
 #define F_HDR_US      100000      // 10 Hz header refresh
 
@@ -215,8 +216,8 @@ static void draw_buttons(void)
 
 static void retarget(int32_t khz)
 {
-    if (khz < 2200000) khz = 2200000;
-    if (khz > 5900000) khz = 5900000;
+    if (khz < CHIP_TUNE_MIN_MHZ * 1000) khz = CHIP_TUNE_MIN_MHZ * 1000;
+    if (khz > CHIP_TUNE_MAX_MHZ * 1000) khz = CHIP_TUNE_MAX_MHZ * 1000;
     f.target = khz;
     f.peak = 0;
     f.t_hdr = 0;
@@ -355,7 +356,7 @@ void find_frame(void)
     const ui_rect_t *r = &ui()->spec;
     obs_render(r->x, r->y, r->w, r->h, draw_readout_cb, NULL);
     static uint16_t *hist;
-    if (!hist) hist = heap_caps_malloc(DISPLAY_MAX_W * sizeof hist[0], MALLOC_CAP_INTERNAL);
+    if (!hist) hist = heap_caps_malloc(DISPLAY_MAX_W * sizeof hist[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (hist) {
         history_row(hist);
         display_scroll_push(hist);

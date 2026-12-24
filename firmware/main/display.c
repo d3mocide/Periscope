@@ -24,9 +24,10 @@ static const char *TAG = "display";
 // Landscape (P0-P3) was swap-XY + mirror-X. Portrait is the panel's native
 // address order (variant 0) or the same mirrored in both axes (variant 1).
 #define LCD_PCLK_HZ     (40 * 1000 * 1000)
-#define LCD_INVERT      false   // bench 2026-12-23: true inverted every colour
-#define LCD_BGR         false
-#define LCD_ROWS        320     // frame memory rows (ST7789 240x320)
+#define LCD_INVERT      BOARD_LCD_INVERT
+#define LCD_BGR         BOARD_LCD_BGR
+#define LCD_ROWS        PANEL_H // frame memory rows in portrait
+#define LCD_ID_HZ       (4 * 1000 * 1000)   // register reads need a slow clock
 
 // ST7789 commands not wrapped by esp_lcd
 #define CMD_NORON       0x13    // normal display mode (scroll off)
@@ -81,7 +82,35 @@ static void blit(int x, int y, int w, int h, const uint16_t *px)
 
 void display_backlight(bool on)
 {
-    gpio_set_level(PIN_LCD_BL, on ? 1 : 0);
+    gpio_set_level(PIN_LCD_BL, on ? PIN_LCD_BL_ON : !PIN_LCD_BL_ON);
+}
+
+static uint32_t s_id04, s_idd3;
+uint32_t display_id04(void) { return s_id04; }
+uint32_t display_idd3(void) { return s_idd3; }
+
+// Reads the controller ID registers through a slow, temporary IO handle.
+// Caller holds the bus lock. Needs MISO wired to the panel's SDO.
+static void read_ids(void)
+{
+    esp_lcd_panel_io_handle_t io;
+    esp_lcd_panel_io_spi_config_t cfg = {
+        .cs_gpio_num = PIN_LCD_CS,
+        .dc_gpio_num = PIN_LCD_DC,
+        .spi_mode = 0,
+        .pclk_hz = LCD_ID_HZ,
+        .trans_queue_depth = 1,
+        .lcd_cmd_bits = 8,
+        .lcd_param_bits = 8,
+    };
+    if (esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)PIN_LCD_HOST, &cfg, &io) != ESP_OK) return;
+    uint8_t b[4] = { 0 };
+    if (esp_lcd_panel_io_rx_param(io, 0x04, b, 4) == ESP_OK) s_id04 = (uint32_t)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3];
+    memset(b, 0, sizeof b);
+    if (esp_lcd_panel_io_rx_param(io, 0xd3, b, 4) == ESP_OK) s_idd3 = (uint32_t)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3];
+    esp_lcd_panel_io_del(io);
+    ESP_LOGI(TAG, "panel ID: 04h -> %08lx, D3h -> %08lx (raw, first byte may be a dummy)",
+             (unsigned long)s_id04, (unsigned long)s_idd3);
 }
 
 esp_err_t display_init(void)
@@ -114,20 +143,21 @@ esp_err_t display_init(void)
     };
 
     bus_lock();
-    esp_err_t err = esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)PIN_SPI_HOST, &io_cfg, &s_io);
+    read_ids();
+    esp_err_t err = esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)PIN_LCD_HOST, &io_cfg, &s_io);
     if (err == ESP_OK) err = esp_lcd_new_panel_st7789(s_io, &panel_cfg, &s_panel);
     if (err == ESP_OK) err = esp_lcd_panel_reset(s_panel);   // software reset (no reset GPIO)
     if (err == ESP_OK) err = esp_lcd_panel_init(s_panel);
     if (err == ESP_OK) err = esp_lcd_panel_invert_color(s_panel, LCD_INVERT);
     if (err == ESP_OK) err = esp_lcd_panel_swap_xy(s_panel, s_land);
-    if (err == ESP_OK) err = esp_lcd_panel_mirror(s_panel, s_land ? s_variant == 0 : s_variant != 0, s_variant != 0);
+    if (err == ESP_OK) err = esp_lcd_panel_mirror(s_panel, (s_land ? s_variant == 0 : s_variant != 0) ^ BOARD_LCD_MIRROR_X, s_variant != 0);
     if (err == ESP_OK) err = esp_lcd_panel_disp_on_off(s_panel, true);
     bus_unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "panel init");
 
     display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
     display_backlight(true);
-    ESP_LOGI(TAG, "ST7789 up: %dx%d, pclk %d Hz", DISPLAY_W, DISPLAY_H, LCD_PCLK_HZ);
+    ESP_LOGI(TAG, "%s up: %dx%d, pclk %d Hz", BOARD_LCD_NAME, DISPLAY_W, DISPLAY_H, LCD_PCLK_HZ);
     return ESP_OK;
 }
 
@@ -154,11 +184,11 @@ void display_set_mode(bool landscape, int v)
     display_scroll_off();
     bus_lock();
     s_variant = v ? 1 : 0;
-    s_land = landscape;
+    s_land = landscape && BOARD_HAS_LANDSCAPE;
     s_w = landscape ? PANEL_H : PANEL_W;
     s_h = landscape ? PANEL_W : PANEL_H;
     esp_lcd_panel_swap_xy(s_panel, s_land);
-    esp_lcd_panel_mirror(s_panel, s_land ? s_variant == 0 : s_variant != 0, s_variant != 0);
+    esp_lcd_panel_mirror(s_panel, (s_land ? s_variant == 0 : s_variant != 0) ^ BOARD_LCD_MIRROR_X, s_variant != 0);
     bus_unlock();
     display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
 }
@@ -184,7 +214,7 @@ void display_scroll_area(int top, int height, int width)
 {
     if (s_land) {
         if (height <= 0 || width <= 0 || width > DISPLAY_MAX_W || top < 0 || top + height > s_h) return;
-        if (!s_sw) s_sw = heap_caps_malloc(PANEL_W * DISPLAY_MAX_W * 2, MALLOC_CAP_SPIRAM);
+        if (!s_sw) s_sw = heap_caps_malloc(PANEL_W * DISPLAY_MAX_W * 2, BOARD_BIG_CAPS);
         if (!s_sw) return;
         memset(s_sw, 0, (size_t)height * width * 2);
         s_sw_top = top;

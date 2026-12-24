@@ -5,6 +5,7 @@
 #include "board_pins.h"
 #include "bus_lock.h"
 
+#include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_check.h"
 
@@ -22,7 +23,59 @@ static const char *TAG = "touch";
 #define TOUCH_Z_PRESSED   300                 // bench-tune
 #define TOUCH_SAMPLES     5
 
+#if BOARD_TOUCH_BITBANG
+// XPT2046 on its own pins (cyd28): both SPI hosts are taken by the panel and
+// the SD card. Mode 0, about 0.5 MHz; only a few bytes per read.
+#include "esp_rom_sys.h"
+
+esp_err_t touch_init(void)
+{
+    gpio_config_t out = {
+        .pin_bit_mask = 1ULL << PIN_TOUCH_CLK | 1ULL << PIN_TOUCH_MOSI | 1ULL << PIN_TOUCH_CS,
+        .mode = GPIO_MODE_OUTPUT,
+    };
+    gpio_config_t in = {
+        .pin_bit_mask = 1ULL << PIN_TOUCH_MISO | 1ULL << PIN_TOUCH_IRQ,
+        .mode = GPIO_MODE_INPUT,
+    };
+    ESP_RETURN_ON_ERROR(gpio_config(&out), TAG, "touch out pins");
+    ESP_RETURN_ON_ERROR(gpio_config(&in), TAG, "touch in pins");
+    gpio_set_level(PIN_TOUCH_CS, 1);
+    gpio_set_level(PIN_TOUCH_CLK, 0);
+    return ESP_OK;
+}
+
+static uint8_t bb_byte(uint8_t out)
+{
+    uint8_t in = 0;
+    for (int i = 7; i >= 0; i--) {
+        gpio_set_level(PIN_TOUCH_MOSI, (out >> i) & 1);
+        esp_rom_delay_us(1);
+        gpio_set_level(PIN_TOUCH_CLK, 1);
+        esp_rom_delay_us(1);
+        in = (uint8_t)(in << 1 | gpio_get_level(PIN_TOUCH_MISO));
+        gpio_set_level(PIN_TOUCH_CLK, 0);
+    }
+    return in;
+}
+
+static esp_err_t xpt_read(uint8_t ch, uint16_t *val)
+{
+    gpio_set_level(PIN_TOUCH_CS, 0);
+    bb_byte(XPT_CMD(ch));
+    const uint8_t hi = bb_byte(0), lo = bb_byte(0);
+    gpio_set_level(PIN_TOUCH_CS, 1);
+    *val = (uint16_t)((((hi << 8) | lo) >> 3) & 0x0fff);
+    return ESP_OK;
+}
+
+#define touch_bus_lock()   ((void)0)   // own pins: nothing to share
+#define touch_bus_unlock() ((void)0)
+
+#else
 static spi_device_handle_t s_dev;
+#define touch_bus_lock()   bus_lock()
+#define touch_bus_unlock() bus_unlock()
 
 esp_err_t touch_init(void)
 {
@@ -50,6 +103,7 @@ static esp_err_t xpt_read(uint8_t ch, uint16_t *val)
     *val = (uint16_t)((((t.rx_data[1] << 8) | t.rx_data[2]) >> 3) & 0x0fff);
     return err;
 }
+#endif
 
 static int cmp_u16(const void *a, const void *b)
 {
@@ -61,14 +115,14 @@ esp_err_t touch_read(touch_sample_t *out)
     uint16_t z1 = 0, z2 = 0, xs[TOUCH_SAMPLES], ys[TOUCH_SAMPLES];
     esp_err_t err;
 
-    bus_lock();
+    touch_bus_lock();
     err = xpt_read(XPT_CH_Z1, &z1);
     if (err == ESP_OK) err = xpt_read(XPT_CH_Z2, &z2);
     for (int i = 0; err == ESP_OK && i < TOUCH_SAMPLES; i++) {
         err = xpt_read(XPT_CH_X, &xs[i]);
         if (err == ESP_OK) err = xpt_read(XPT_CH_Y, &ys[i]);
     }
-    bus_unlock();
+    touch_bus_unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "spi");
 
     // Pressure grows as Z1 rises and Z2 falls.

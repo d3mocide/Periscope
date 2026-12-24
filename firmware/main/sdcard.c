@@ -20,10 +20,10 @@ static sdmmc_card_t *s_card;
 esp_err_t sdcard_mount(void)
 {
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-    host.slot = PIN_SPI_HOST;
+    host.slot = PIN_SD_HOST;
 
     sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
-    dev.host_id = PIN_SPI_HOST;
+    dev.host_id = PIN_SD_HOST;
     dev.gpio_cs = PIN_SD_CS;
 
     esp_vfs_fat_sdmmc_mount_config_t mount = {

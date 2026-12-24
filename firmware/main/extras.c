@@ -2,6 +2,7 @@
 
 #include "board_pins.h"
 
+#include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "driver/ledc.h"
 #include "driver/rmt_encoder.h"
@@ -14,6 +15,46 @@
 
 static const char *TAG = "extras";
 
+#if BOARD_LED_RGB3
+// ---- Three-pin common-anode RGB LED (Lite): LEDC PWM, inverted output ----
+#define LED_TIMER LEDC_TIMER_1
+static const int LED_PINS[3] = { PIN_LED_R, PIN_LED_G, PIN_LED_B };
+static const ledc_channel_t LED_CH[3] = { LEDC_CHANNEL_1, LEDC_CHANNEL_2, LEDC_CHANNEL_3 };
+
+esp_err_t rgb_led_init(void)
+{
+    ledc_timer_config_t t = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_8_BIT,
+        .timer_num = LED_TIMER,
+        .freq_hz = 5000,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ESP_RETURN_ON_ERROR(ledc_timer_config(&t), TAG, "led timer");
+    for (int i = 0; i < 3; i++) {
+        ledc_channel_config_t c = {
+            .gpio_num = LED_PINS[i],
+            .speed_mode = LEDC_LOW_SPEED_MODE,
+            .channel = LED_CH[i],
+            .timer_sel = LED_TIMER,
+            .duty = 0,
+            .flags.output_invert = 1,   // common anode: low = lit
+        };
+        ESP_RETURN_ON_ERROR(ledc_channel_config(&c), TAG, "led channel");
+    }
+    return ESP_OK;
+}
+
+esp_err_t rgb_led_set(uint8_t r, uint8_t g, uint8_t b)
+{
+    const uint8_t v[3] = { r, g, b };
+    for (int i = 0; i < 3; i++) {
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LED_CH[i], v[i]);
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, LED_CH[i]);
+    }
+    return ESP_OK;
+}
+#else
 // ---- WS2812: RMT at 10 MHz (0.1 us ticks), GRB order, MSB first ----
 #define LED_RES_HZ (10 * 1000 * 1000)
 
@@ -50,8 +91,9 @@ esp_err_t rgb_led_set(uint8_t r, uint8_t g, uint8_t b)
     esp_rom_delay_us(80);   // latch: line low > 50 us
     return err;
 }
+#endif
 
-// ---- Speaker: LEDC square wave into the SC8002B amp ----
+// ---- Speaker: LEDC square wave into the amp (SC8002B on the C5, FM8002E on Lite) ----
 #define SPK_TIMER   LEDC_TIMER_0
 #define SPK_CHAN    LEDC_CHANNEL_0
 #define SPK_RES     LEDC_TIMER_10_BIT
@@ -67,6 +109,11 @@ esp_err_t speaker_init(void)
         .clk_cfg = LEDC_AUTO_CLK,
     };
     ESP_RETURN_ON_ERROR(ledc_timer_config(&t), TAG, "ledc timer");
+#ifdef PIN_SPEAKER_EN
+    gpio_config_t en = { .pin_bit_mask = 1ULL << PIN_SPEAKER_EN, .mode = GPIO_MODE_OUTPUT };
+    ESP_RETURN_ON_ERROR(gpio_config(&en), TAG, "amp enable");
+    gpio_set_level(PIN_SPEAKER_EN, 0);   // low = amp on
+#endif
     ledc_channel_config_t c = {
         .gpio_num = PIN_SPEAKER,
         .speed_mode = LEDC_LOW_SPEED_MODE,
@@ -97,6 +144,7 @@ void speaker_tone(uint32_t freq_hz)
 // ---- I2C scan on CN1 ----
 int i2c_scan(uint8_t *found, int max)
 {
+    if (PIN_I2C_SCL == GPIO_NUM_NC || PIN_I2C_SDA == GPIO_NUM_NC) return 0;   // no I2C on this board
     i2c_master_bus_config_t cfg = {
         .i2c_port = -1,
         .sda_io_num = PIN_I2C_SDA,

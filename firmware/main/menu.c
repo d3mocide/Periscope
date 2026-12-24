@@ -1,3 +1,4 @@
+#include "chip.h"
 #include "menu.h"
 
 #include <inttypes.h>
@@ -410,7 +411,7 @@ static void draw_about_cb(obs_canvas_t *c, void *ctx)
     snprintf(line, sizeof line, "BUILT   %.11s %.8s", d->date, d->time);
     obs_micro(c, doc.x + 12, doc.y + 28, line, OBS_SLATE, OBS_ALIGN_LEFT);
     obs_micro(c, doc.x + 12, doc.y + 42, "BOARD   ESP32-C5 / ST7789 240X320", OBS_PAPER, OBS_ALIGN_LEFT);
-    obs_micro(c, doc.x + 12, doc.y + 56, "BANDS   2200-2650 / 5180-5800 MHZ", OBS_PAPER, OBS_ALIGN_LEFT);
+    obs_micro(c, doc.x + 12, doc.y + 56, "BANDS   " CHIP_BANDS_TEXT, OBS_PAPER, OBS_ALIGN_LEFT);
     if (!land) {
         obs_micro(c, doc.x + 12, doc.y + 70, "CAPTURE DIRECT I/Q UP TO 80 MS/S", OBS_SLATE, OBS_ALIGN_LEFT);
         obs_micro(c, doc.x + 12, doc.y + 86, "CLEAN-ROOM MIT // D3FRAG", OBS_GREEN, OBS_ALIGN_LEFT);

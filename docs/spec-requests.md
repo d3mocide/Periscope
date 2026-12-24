@@ -313,3 +313,45 @@ Measured at 20 MS/s (mode 0) with `tcap` (tune, then capture at once).
 - Retune (`phy_set_chanfreq` + §7 post-tune) takes 1.09–1.36 ms. On quiet
   frequencies, level and gain are steady from the first captured sample.
 - The 20 MS/s noise floor is flat to about ±2 dB across ±9.5 MHz.
+
+## Implementer bench results for `esp32-capture-mechanism.md` (2026-12-24)
+
+First runs on the stock 2.8" 2432S028R. The 3.5" E32R35T booted the same way.
+The modded 2.8" was not used. The board notes are in
+`docs/hardware/esp32-lite-boards.md`.
+
+- **§4 capture sequence, as written, works first time.**
+  - Interrupts stayed on and no critical section was used.
+  - At 4096 words: exactly 4096 changed, the guard words stayed sentinel, and
+    status read 4096. MAC_DUMP_MODE read 0, then 3, then 0 again. Done set.
+  - Trigger to done: 53 µs at 80 MS/s, 108 µs at 40 MS/s, 257 µs at 16 MS/s.
+    These match n / rate, so bits 15 and 16 select the rates as stated.
+- **Open question 4 (lane value):** `0x03020100` works. The lane register
+  reads `0x00000000` before capture (not `0x07060504`) and is restored to that.
+- **Open question 5 (sample word):** confirmed, with one addition.
+  - I is bits 0–9 and Q is bits 10–19.
+  - Forcing gain 10, 40 and 70 put exactly 10, 40 and 70 in bits 20–26.
+  - Bit 27 is an occasional flag, as on the C5 (R-4).
+  - **Bits 28–31 are not zero.** They carry a 4-bit field that changes
+    within one capture (seen values 0–11) and that the spec doesn't mention.
+    Periscope ignores it. Is it documented anywhere?
+- **§10 gain:** the calibrated maximum (bits 8–14) reads 72 on both boards.
+  - A single write forces the index. It holds across tunes, because we
+    re-apply it after every receive setup.
+  - At 40 MS/s, gain 10 and 40 both sit at the ADC floor (I/Q sd about 2).
+    Gain 70 gives sd about 280 on the same input.
+- **§6 tuning:** the standard-channel path and the off-channel path (capacitor
+  release, then `rom_set_rf_freq_offset`) both run.
+  - Panorama retunes 108 LOs per 2.4W sweep at about 0.42 ms per tune, with
+    no capture failures.
+  - Not yet checked against a known tone, so the frequency accuracy off a
+    channel centre is unmeasured. The 5/6 divider path (1842–2209 MHz) is
+    implemented but not used.
+- **Open question 6 (memory):** free internal RAM after Wi-Fi, display, SD,
+  DSP and console init is 224,992 B on the 2.8" (largest block 73,728 B) and
+  221,228 B on the 3.5". The 64 KiB window is already reserved out of this.
+- **Not done yet:**
+  - §8 DC staleness check. The software DC blocker runs, as planned.
+  - §9 analog filter.
+  - Dual-core (open question 2). The build is unicore.
+
