@@ -12,6 +12,9 @@ The radio side for both boards is
 
 ## ESP32-2432S028R, 2.8" (two boards)
 
+Other revisions of this model, and what changes between them, are in
+[`cyd28-variants.md`](cyd28-variants.md).
+
 - **Label:** "ESP32-2.8-inch Resistor Touch", model ESP32-2432S028R,
   240×320.
 - **Board:** ESP32-2432S028 silkscreen, ESP32 module, CH340C USB-serial chip,
