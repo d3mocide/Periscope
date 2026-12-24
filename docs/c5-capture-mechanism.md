@@ -5,7 +5,9 @@ words, each tagged with where it came from. A fact with no `[bench]` tag has not
 been checked on our hardware or our PHY library.
 
 Tags: `[esp-sdr docs]` · `[esp-sdr source]` · `[ESPsoup docs]` ·
-`[host check]` (checked on this machine without hardware) · `[bench …]`.
+`[ESPsoup source]` · `[Espressif binary]` (our own disassembly of
+`librftest.a` from ESP-IDF v5.5.6, esp-phy-lib `5695f4f`; Espressif code, not
+GPL) · `[host check]` (checked on this machine without hardware) · `[bench …]`.
 
 Written 2026-12-23. Sources read: ESP-SDR at `3ab3b65` (2026-11-16) and
 ESPsoup firmware at its 2026-10-14 head.
@@ -46,16 +48,67 @@ ESPsoup firmware at its 2026-10-14 head.
 
 | Address | Name (ours) | Fields | Source |
 |---|---|---|---|
-| `0x60095004` | SRAM owner | bits 8–11 pick the bank the dump writes (value 2 = bank 1); bit 16 picks the 64 KiB half. Save before a capture and restore after. | `[ESPsoup docs]` `[esp-sdr docs]` |
-| `0x600a9004` | dump control | bits 0–16 sample count (17 bits; a count above 65,535 never finishes); bit 31 enable; bit 19 software trigger, written 1 then 0 as a pulse; a **done** flag set by hardware (see open question 1) | `[ESPsoup docs]` `[esp-sdr docs]` |
-| `0x600a9008` | dump mode | bits 21–23 clock divider; bits 17–20 data source (15 = the normal I/Q source); bits 0–16 read back the live write position | `[ESPsoup docs]` |
-| `0x600a9018` | packing / lane select | chooses which internal signals are recorded and how they are packed | `[ESPsoup docs]` `[esp-sdr docs]` |
-| `0x600a20b4` | "source-15 gate" (BT block) | every access stalls the bus for about 0.82 ms unless the BT modem clock is on. The bit is clear after boot and stays clear. | `[ESPsoup docs]` `[esp-sdr source]` |
+| `0x60095004` | SRAM owner | bits 8–11 pick the bank the dump writes (value 2 = bank 1); bit 16 picks the 64 KiB half. Save before a capture and restore after. | `[ESPsoup docs]` `[esp-sdr docs]` `[Espressif binary]` |
+| `0x600a9004` | dump control | bits 0–16 sample count, **written as n** (17 bits; a count above 65,535 never finishes); bit 17 kept clear; bits 20–21 cleared before arming; bit 31 enable; bit 19 software trigger, written 1 then 0 as a pulse; **bit 18 = done**, set by hardware | `[Espressif binary]` `[ESPsoup docs]` |
+| `0x600a9008` | dump mode | bits 21–23 clock divider; bits 17–20 data source (15 = the normal I/Q source); bits 0–16 read back the live write position | `[ESPsoup docs]` `[Espressif binary]` |
+| `0x600a9018` | packing / lane select | four 6-bit lane fields at bits 0, 6, 12, 18, plus an enable at bit 24. **For plain I/Q: lanes 24, 25, 26, 27, and bit 24 set.** | `[Espressif binary]` `[ESPsoup source]` |
+| `0x600a9c04` | dump clock enables | **write `0xFFFFFFFF`** before arming. Without it the engine doesn't run (see §3.1) | `[Espressif binary]` `[ESPsoup source]` |
+| `0x600a0800` | (unnamed) | **OR in `0x00000004`** (bit 2) before arming. Meaning unknown; the vendor sequence always does it | `[Espressif binary]` `[ESPsoup source]` |
+| `0x600a20b4` | "source-15 gate" (BT block) | bit 0 must be clear for source 15. Every access stalls the bus for about 0.82 ms unless the BT modem clock is on. The bit is clear after boot and stays clear, so check it once per boot. | `[ESPsoup docs]` `[esp-sdr source]` `[Espressif binary]` |
 
-- Do the whole capture inside a critical section: the CPU must not touch bank 1
-  while the dump owns it. `[esp-sdr docs]`
+- **Correction (2026-12-23):** an earlier version of this spec said to do the
+  whole capture inside a critical section. That came from ESP-SDR's C3
+  description and is **wrong for the C5**. ESP-SDR's C5 path calls `adctrig()`
+  with interrupts on, and `adctrig()` prints, which takes a lock and aborts in
+  a critical section (bench crash, R-1). ESPsoup's direct engine also runs with
+  interrupts on; it masks them only for a short spin when switching halves
+  mid-capture. What matters is that **nothing touches bank 1** while the dump
+  owns it, and the heap reservation (§2) already ensures that.
+  `[esp-sdr source]` `[ESPsoup source]` `[Espressif binary]`
 - After a capture finishes, the engine re-arms in about 4 µs, so back-to-back
   snapshots run at about 99.9% duty. `[ESPsoup docs]`
+
+### 3.1 Direct capture sequence (one snapshot, no vendor call)
+
+This is the order `adctrig()` itself uses with selector 0 `[Espressif binary]`.
+ESPsoup's direct engine does the same writes in nearly the same order
+`[ESPsoup source]`. No step touches a transmit path, and none needs
+`librftest.a` or the cert-test option.
+
+**Arm**
+
+1. Save the owner register (`0x60095004`). Write `0` to control (`0x600a9004`).
+2. Mode (`0x600a9008`): set bits 21–23 to the divider, keeping the other bits.
+3. Write `0xFFFFFFFF` to `0x600a9c04` (dump clocks).
+4. OR `0x4` into `0x600a0800`.
+5. Control: bits 0–16 = **n** (the number of samples), with enable (bit 31),
+   bit 17 and bits 20–21 all clear.
+6. Packing (`0x600a9018`): set the low 24 bits to
+   `24 | 25<<6 | 26<<12 | 27<<18` (= `0x006C1658`), then set bit 24.
+7. Owner: clear bits 8–11 and bit 16, then set `0x200` (bank 1), plus
+   `0x10000` for the upper half (`0x40830000`). The vendor call always uses
+   the upper half. Follow with a memory fence and a read-back of the owner
+   register.
+8. Make sure bit 0 of `0x600a20b4` is clear (once per boot is enough; §3).
+9. Mode: set bits 17–20 to 15 (source).
+
+**Go**
+
+10. Control: set bit 31 (enable), then write bit 19 = 1 and then bit 19 = 0
+    (the trigger pulse).
+
+**Wait and stop**
+
+11. Poll control bit 18 (done), with a timeout. The vendor call uses its own
+    tick counter at `0x600ad800` and gives up after 1,000,000 ticks.
+12. Optional: read the final write position from mode bits 0–16.
+13. Control: clear bit 31, then write 0. Restore the saved owner value, then
+    fence and read back. (The vendor call doesn't restore the owner. It just
+    clears bits 8–11 and 16. Restoring the saved value is the safer choice.)
+
+The R-2 bench attempt (`docs/spec-requests.md`) skipped steps 3, 4, 6 and 8.
+Step 3 (dump clocks) is the likeliest reason the position stayed at 0; that's
+an inference, not yet verified on the bench.
 
 ## 4. Sample rates
 
@@ -90,6 +143,32 @@ ESPsoup firmware at its 2026-10-14 head.
 - `librftest.a` expects the application to define a `cmd_parse` symbol (its
   test-shell hook). Define it as a stub that always fails, so no RF test shell
   can be reached. `[esp-sdr source]`
+
+### 6.1 What `adctrig()` does with each argument `[Espressif binary]`
+
+Arguments are `a1`…`a9` in call order. `a5` is never read. Branches that can
+transmit are in **bold**.
+
+| Argument | Effect |
+|---|---|
+| `a1` | sample count − 1 (the register gets `a1 + 1`) |
+| `a2` | **selector.** 0 = source 15 plus a software trigger pulse (the only value that pulses the trigger). 1–7 and 11–12 pick other sources or trigger modes via a jump table. 8–10 and values above 12 write `a2` straight into the source field. 11 and 12 also change the lane fields. **12 calls `ble_rx_start(0, 0)`** (a receive start, not a transmit). **5 and 6 call `trig_tx_frame()` once per wait-loop pass.** |
+| `a3` | **1 = start a test tone** before the capture: `phy_pbus_xpd_dpd_path`, four `phy_pbus_force_test` calls, `phy_start_tx_tone_step(1, 25, a9, …)`, a 10 ms delay, and `phy_stop_tx_tone` afterwards. **2 = call `trig_tx_frame()` every wait-loop pass.** 0 does neither. |
+| `a4` | divider × 2 (≤ 1 means divider 0) |
+| `a6` | 1 or 3 = force a manual gain in `0x600a702c` (top byte from `a7` or `a8`, then bit 23 set). 2 = wait `a9` µs per loop pass. 3 also flips between the two gains each loop pass. 0 = none. |
+| `a7`, `a8` | gain bytes for `a6`; also arguments to the tone setup when `a3 = 1` |
+| `a9` | tone parameter (`a3 = 1`) or loop delay in µs (`a6 = 2`) |
+
+- **With ESP-SDR's arguments `(n − 1, 0, 0, divider × 2, 0, 0, 0, 0, 0)` none
+  of the transmit-capable calls are reached.** The tone path needs `a3 = 1`;
+  `trig_tx_frame` needs `a2` = 5 or 6 or `a3 = 2`; `ble_rx_start` needs
+  `a2 = 12`. The function's only other external calls with these arguments
+  are `phy_printf` at the end (it prints position, done flag, `0x40830000`
+  and `0x10000`) and nothing else. So **if the two crashed bench runs used
+  exactly these arguments, they did not transmit.** They also crashed at
+  `phy_printf`, which comes after every guarded branch.
+- The print is unconditional, so `adctrig()` cannot be called with interrupts
+  masked. Use the direct sequence (§3.1) instead and keep `adctrig` banned.
 - Present in our ESP-IDF v5.5.6 PHY libraries (esp-phy-lib `5695f4f`):
   `adctrig`, `phy_set_chanfreq`, `phy_set_rx_gain_cal_dc`,
   `phy_adc_rate_cal_rxdc`, `phy_set_rx_gain_table`, `phy_chip_set_chan_ana`,
@@ -208,10 +287,11 @@ method itself is not in this spec (open question 5).
 
 ## Open questions (for the spec author)
 
-1. **Done flag bit.** ESP-SDR's generic description says bit 18 of the control
-   register. A C5 diagnostic path in its source polls bit 22 instead. Resolve on
-   the bench.
-2. **Lane-select value** to write at `0x600a9018` for plain I/Q on the C5.
+1. ~~Done flag bit.~~ **Answered 2026-12-23:** bit 18. `adctrig()` polls
+   exactly that bit `[Espressif binary]`, and so does ESPsoup's direct engine
+   `[ESPsoup source]`. The bit-22 poll in ESP-SDR was in an alternate
+   raw-source diagnostic path only.
+2. ~~Lane-select value.~~ **Answered 2026-12-23:** see §3 and §3.1 step 6.
 3. **Manual-gain sequence** beyond the bit-23 force.
 4. **ESPsoup's 5 GHz tuning path** (their "TUNEM"): the call sequence.
 5. **Hardware DC calibration**: the method.

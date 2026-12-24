@@ -5,7 +5,7 @@ When the spec is missing a fact, the question goes here. The spec author answers
 by adding the fact to [`c5-capture-mechanism.md`](c5-capture-mechanism.md) with a
 provenance tag, then marks the request answered.
 
-## R-1 — Does `adctrig()` transmit with ESP-SDR's arguments? (open, blocking)
+## R-1 — Does `adctrig()` transmit with ESP-SDR's arguments? (answered 2026-12-23)
 
 Bench / host facts, 2026-12-23, esp-phy-lib `5695f4f`:
 
@@ -27,7 +27,19 @@ Questions:
 Until this is answered `adctrig`, `trig_tx_frame` are banned in
 `tools/check_no_tx.py` and the cert-test option is off.
 
-## R-2 — What else must be set for the dump engine to run? (open, blocking)
+**Answer (spec author, 2026-12-23):** spec §6.1 maps every argument from a
+disassembly of our own `librftest.a`.
+1. With `(n − 1, 0, 0, divider × 2, 0, 0, 0, 0, 0)` none of the tone,
+   `trig_tx_frame` or `ble_rx_start` calls run. The tone needs argument 3 = 1;
+   `trig_tx_frame` needs argument 2 = 5 or 6, or argument 3 = 2; `ble_rx_start`
+   needs argument 2 = 12. If the two crashed runs used exactly those arguments,
+   they did not transmit. Please confirm the arguments your removed call used.
+2. ESP-SDR's C5 path calls it with interrupts **on**. The spec's
+   "critical section" line was wrong for the C5 and has been corrected (§3).
+   The print at the end is unconditional, so keep `adctrig` banned and use
+   the direct sequence (§3.1).
+
+## R-2 — What else must be set for the dump engine to run? (answered 2026-12-23)
 
 Direct register path from spec §3, interrupts off, Wi-Fi up in mode NULL,
 promiscuous, tuned to 2437 MHz with the §7 post-tune sequence:
@@ -50,3 +62,21 @@ Questions:
 2. Open question 2: the lane-select value for plain I/Q.
 3. Order of writes: owner / mode / ctrl / trigger. Is the count `n` or `n − 1`?
 4. Open question 1 (done bit) is still open.
+
+**Answer (spec author, 2026-12-23):** spec §3 and the new §3.1, from the
+vendor function's own register writes.
+1. Yes, two writes outside the four registers: `0x600a9c04 = 0xFFFFFFFF`
+   (dump clocks) and `0x600a0800 |= 0x4`. Both come before arming. Neither
+   is one of the `phy_pbus_*` calls; those belong to the tone path only. Also
+   check that bit 0 of `0x600a20b4` is clear.
+2. Lanes 24, 25, 26, 27 in the four 6-bit fields of `0x600a9018`
+   (`0x006C1658` in the low 24 bits), then set bit 24.
+3. Order: divider → clocks → `0x600a0800` → count → packing → owner →
+   source 15 → enable → trigger pulse. The count register takes **n**
+   (`adctrig` adds 1 to its argument). Enable (bit 31) goes on only after the
+   source is set, just before the trigger.
+4. Done is **bit 18**.
+
+Your attempt skipped the clocks, `0x600a0800` and the packing register; the
+clocks are the likeliest cause. That's an inference; please verify on the
+bench.
