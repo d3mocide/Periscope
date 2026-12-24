@@ -91,7 +91,7 @@ void app_main(void)
     ESP_ERROR_CHECK(spi_bus_up());
 
     gpio_config_t btn = {
-        .pin_bit_mask = (1ULL << PIN_BOOT_BTN) | (1ULL << PIN_BOOT_PROBE),
+        .pin_bit_mask = 1ULL << PIN_BOOT_BTN,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
     };
@@ -134,7 +134,6 @@ void app_main(void)
     display_text(8, 200, "TOUCH THE SCREEN", COLOR_GREY, COLOR_BLACK, 2);
 
     int last_btn = gpio_get_level(PIN_BOOT_BTN);
-    int last_probe = gpio_get_level(PIN_BOOT_PROBE);
     int idle_polls = 0;
     while (true) {
         touch_sample_t t;
@@ -156,13 +155,6 @@ void app_main(void)
             ESP_LOGI(TAG, "BOOT button %s", b ? "released" : "pressed");
             last_btn = b;
         }
-        int p = gpio_get_level(PIN_BOOT_PROBE);
-        if (p != last_probe) {
-            ESP_LOGI(TAG, "GPIO%d (BOOT probe) %s", PIN_BOOT_PROBE, p ? "high" : "low");
-            last_probe = p;
-        }
-        // Bench check: backlight off while either BOOT candidate is held low.
-        display_backlight(b && p);
         vTaskDelay(pdMS_TO_TICKS(20));   // single core: always yield
     }
 }

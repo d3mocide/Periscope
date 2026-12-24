@@ -27,17 +27,22 @@ No Write-timeout / ROM-park problem flashing over USB-Serial/JTAG.
 - SD: first boot `sdmmc_card_init failed (0x107)` because no card was in.
   With a card: SDHC 14,910 MB at 20 MHz, `/sd/p0test.txt` written and read
   back identical. The test file stays on the card.
-- Pins bench-tagged: 1, 2, 6, 7, 10, 23, 24.
-- **BOOT button:** no edge on GPIO0 while Will pressed BOOT (logger running).
-  The C5 boot strap is GPIO28, so the table's "GPIO0 = BOOT" is suspect
-  (likely carried over from the classic-ESP32 CYD). Firmware now also
-  watches GPIO28 and blanks the backlight while either pin is low, to check
-  BOOT and backlight control together. Pending.
+- **BOOT button is GPIO28, not GPIO0.** With a logger on both pins, four
+  presses gave clean low/high pairs on GPIO28 and nothing on GPIO0. (The C5
+  boot strap is GPIO28; the second-hand map's GPIO0 looks carried over from
+  the classic-ESP32 CYD.) A first round of presses was lost because the board
+  was being reflashed with no logger attached.
+- **Backlight GPIO25:** firmware blanked it while BOOT was held; Will saw the
+  screen go dark. High = on.
+- Pins bench-tagged in total: 1, 2, 6, 7, 10, 23, 24, 25, 28; GPIO0 marked
+  "not BOOT".
 - Section ends with calibration code: `_iram_end` 0x4080ec00, `_data_end`
   0x40810c9c, `_bss_end` 0x40811d80 (limit 0x40820000).
 
-**Not checked yet:** backlight off control (GPIO25), BOOT, display reset
-wiring, GPS (4/5), I²C (8/9), speaker (26), WS2812 (27).
+**P0 gate met** (text on display, touch logged, SD write/read-back, pin
+table tagged).
+
+**Not checked yet:** display reset wiring, whether GPIO0 is free, GPS (4/5), I²C (8/9), speaker (26), WS2812 (27).
 
 ---
 

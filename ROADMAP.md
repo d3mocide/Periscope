@@ -5,16 +5,19 @@ hardware where the gate says so.
 
 ## P0 — Board bring-up
 
-- [ ] Identify the exact board revision; photograph its markings.
-- [ ] Back up the factory flash (`esptool --chip esp32c5 read-flash 0 ALL`)
+- [x] Identify the exact board revision; photograph its markings.
+- [x] Back up the factory flash (`esptool --chip esp32c5 read-flash 0 ALL`)
   before the first write.
-- [ ] A minimal ESP-IDF v5.5.6 app with the display, polled touch, SD and the
+- [x] A minimal ESP-IDF v5.5.6 app with the display, polled touch, SD and the
   backlight working, all on one SPI lock.
 - [ ] Verify every pin in `docs/hardware/nm-cyd-c5.md` and tag each one
   bench-verified.
+  (2026-12-23: the display, touch, SD, backlight and BOOT pins are done; GPIO0 is not BOOT.
+  GPS 4/5, I²C 8/9, speaker 26 and WS2812 27 are left, each needing its own test.)
 
 **Gate:** text on the display, touch coordinates logged, a file written to SD
-and read back, and the pin table updated with bench tags.
+and read back, and the pin table updated with bench tags. **Met 2026-12-23**
+(see WORKLOG).
 
 ## P1 — Capture spike
 

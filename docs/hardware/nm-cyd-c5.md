@@ -44,7 +44,7 @@ The display, touch and SD **share one SPI bus**.
 
 | GPIO | Use | Notes |
 |---|---|---|
-| 0 | BOOT button | |
+| 0 | — | **Not the BOOT button** `[bench 2026-12-23]`: no edge when BOOT was pressed. Use unknown; check before relying on it as free |
 | 1 | Touch CS | `[bench 2026-12-23]` XPT2046 answers; 4-point calibration fit, worst residual 2.4 px |
 | 2 | SPI MISO | shared. `[bench 2026-12-23]` SD read-back and touch readings |
 | 3 | — | unassigned |
@@ -61,10 +61,10 @@ The display, touch and SD **share one SPI bus**.
 | 21 | — | unassigned |
 | 23 | Display CS | `[bench 2026-12-23]` panel draws with SD and touch on the same bus |
 | 24 | Display DC | `[bench 2026-12-23]` |
-| 25 | Display backlight | strapping pin |
+| 25 | Display backlight | strapping pin. `[bench 2026-12-23]` high = on, low = off |
 | 26 | Speaker amp input, P1-3 | strapping pin |
 | 27 | WS2812 LED | strapping pin |
-| 28 | — | strapping pin |
+| 28 | **BOOT button** | strapping pin (C5 boot mode). `[bench 2026-12-23]` active low, clean edges |
 
 Display reset is tied to the board reset, not a GPIO (unverified; P0 uses
 the panel's software reset).
@@ -87,6 +87,9 @@ controller's Y channel); the affine calibration absorbs this.
   speaker amp and would put noise into it. So PARLIO either costs GPS, or runs
   4 lines wide (2+2 bits), or waits for the backpack design. Decision deferred
   ([D-4](../DECISIONS.md)).
+  **Bench 2026-12-23:** GPIO0 is not the BOOT button (that is GPIO28). If
+  GPIO0 turns out to be unconnected it would be an eighth candidate. Not
+  checked yet: it needs a continuity check or a loopback test.
 - **Waterfall drawing:** the ST7789 has hardware vertical scrolling, so a
   waterfall can scroll by updating a register and drawing one new line per
   frame instead of redrawing the screen. Verify on the panel.

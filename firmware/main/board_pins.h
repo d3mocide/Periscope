@@ -16,7 +16,7 @@
 // ST7789 display. Reset is tied to board reset (no GPIO).
 #define PIN_LCD_CS          GPIO_NUM_23  // bench 2026-12-23
 #define PIN_LCD_DC          GPIO_NUM_24  // bench 2026-12-23
-#define PIN_LCD_BL          GPIO_NUM_25  // UNVERIFIED (strapping pin)
+#define PIN_LCD_BL          GPIO_NUM_25  // bench 2026-12-23 (strapping pin), high = on
 
 // XPT2046 touch, IRQ not connected: polled.
 #define PIN_TOUCH_CS        GPIO_NUM_1   // bench 2026-12-23
@@ -24,6 +24,6 @@
 // microSD
 #define PIN_SD_CS           GPIO_NUM_10  // bench 2026-12-23
 
-// BOOT button
-#define PIN_BOOT_BTN        GPIO_NUM_0   // UNVERIFIED: no edge seen on bench 2026-12-23
-#define PIN_BOOT_PROBE      GPIO_NUM_28  // bench probe: C5 boot strap pin
+// BOOT button, active low. It is GPIO28 (the C5 boot strap), not GPIO0 as
+// the second-hand pin map said: GPIO0 never changed when it was pressed.
+#define PIN_BOOT_BTN        GPIO_NUM_28  // bench 2026-12-23
