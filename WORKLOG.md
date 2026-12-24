@@ -4,6 +4,37 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Tune screen and presets; 2.8" red LED is GPIO 4
+
+**Why:** Will found Live hard to move around in. `<` `>` only step 1, 5 or
+20 MHz.
+
+**What:**
+- **`tune.c`:** the Tune screen, opened by tapping the Live header. It has
+  three tabs, sized from the screen:
+  - KEYPAD: type MHz, checked against the chip's range.
+  - PRESETS: groups, then channels.
+  - RECENT: the last six, kept in NVS.
+- **`presets.c`:** the built-in groups, with entries this chip can't tune
+  dropped (Lite keeps Wi-Fi 2.4 and BLE):
+  - Wi-Fi 2.4 GHz channels 1–14.
+  - BLE advertising (37, 38, 39).
+  - Wi-Fi 5 GHz, in three groups.
+  - 5.8 GHz FPV bands A, B, E, F and R.
+
+  User groups come from `/sd/presets.csv` (`group,label,MHz`).
+- **Live:** after a preset, STEP reads CH and `<` `>` step round that
+  group's channels. The header shows the channel, e.g. "WIFI 6 40M". Any
+  other retune drops the preset.
+- **Console:** `pin <gpio> <0|1>` for pin identification.
+- **2.8" board file:** red LED moved 22 -> 4; there is no amp enable.
+
+**Bench:** Will checked all three boards. The keypad, presets, recent list
+and CH stepping all work. The 2.8" LED runs R, G, B, then off, and the
+speaker still chirps.
+
+---
+
 ## 2026-12-24 — Lite step 3: 320x480 layout for the 3.5"
 
 **What:**

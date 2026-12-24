@@ -50,14 +50,14 @@
 
 #define PIN_BOOT_BTN        GPIO_NUM_0   // UNVERIFIED
 
-// RGB LED, common anode: R, G, B lit in order on the bench.
-#define PIN_LED_R           GPIO_NUM_22  // bench 2026-12-24
+// RGB LED, common anode (low = lit).
+#define PIN_LED_R           GPIO_NUM_4   // bench 2026-12-24: red follows GPIO 4 (the vendor page's IO22 is wrong here)
 #define PIN_LED_G           GPIO_NUM_16  // bench 2026-12-24
 #define PIN_LED_B           GPIO_NUM_17  // bench 2026-12-24
 
-// Audio: DAC output into an FM8002E amp, enable low = on.
+// Audio: GPIO 26 into the amp.
 #define PIN_SPEAKER         GPIO_NUM_26  // bench 2026-12-24
-#define PIN_SPEAKER_EN      GPIO_NUM_4   // bench 2026-12-24, low = enabled
+// No amp enable pin on this board: the speaker chirps with GPIO 4 as the red LED.
 
 #define PIN_BATT_ADC        GPIO_NUM_34  // UNVERIFIED
 #define PIN_I2C_SCL         GPIO_NUM_NC  // no I2C header on this board

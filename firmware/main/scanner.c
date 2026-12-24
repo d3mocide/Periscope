@@ -10,6 +10,8 @@
 #include "display.h"
 #include "dsp.h"
 #include "orient.h"
+#include "presets.h"
+#include "tune.h"
 #include "find.h"
 #include "menu.h"
 #include "obs_gfx.h"
@@ -93,6 +95,12 @@ static uint16_t *s_pal;                     // waterfall palette, 256 big-endian
 static uint16_t *s_line;                    // one waterfall row, big-endian (DMA-safe copy is made)
 static int16_t *s_sort;                     // pan: scratch for the floor median
 static uint32_t s_retunes;                  // retunes since boot (each may emit, D-6)
+// Live channel stepping: the preset group and item last tuned from the Tune
+// screen (-1: none). st.step == STEP_CH steps through that group with < >.
+#define STEP_CH (-1)
+static int s_chan_g = -1, s_chan_i = -1;
+static bool s_keep_chan;                    // set around a channel step's retune
+static bool s_tuning;                       // the Tune screen is up (mode MENU)
 
 static uint8_t s_pal_theme = 0xff;          // theme id currently baked into s_pal
 static int64_t s_hdr_drawn;                 // last header refresh, us (0 = force redraw)
@@ -324,7 +332,8 @@ static void draw_buttons(void)
     const char *t1, *t2 = "AVG";
     if (st.mode == MODE_LIVE) {
         t1 = "STEP";
-        snprintf(o1, sizeof o1, "%uM", STEPS[st.step]);
+        if (st.step == STEP_CH) snprintf(o1, sizeof o1, "CH");
+        else snprintf(o1, sizeof o1, "%uM", STEPS[st.step]);
         snprintf(o2, sizeof o2, "%u", AVGS[st.avg]);
     } else {
         t1 = "BAND";
@@ -351,7 +360,11 @@ static void draw_status_header(const char *pkf, int pkdb, int fps10)
     if (st.mode == MODE_LIVE) {
         h.sigil = OBS_SIGIL_WAVE;
         snprintf(pri, sizeof pri, "%lu MHZ", (unsigned long)st.mhz);
-        snprintf(meta, sizeof meta, "%uM A%u", RATE_MSPS(st.rate), AVGS[st.avg]);
+        const preset_group_t *pg = presets_group(s_chan_g);
+        if (pg && s_chan_i >= 0 && s_chan_i < pg->n)
+            snprintf(meta, sizeof meta, "%s %s %uM", pg->tag, pg->item[s_chan_i].label, RATE_MSPS(st.rate));
+        else
+            snprintf(meta, sizeof meta, "%uM A%u", RATE_MSPS(st.rate), AVGS[st.avg]);
         h.primary_color = OBS_YELLOW;
         h.accent_color = st.paused ? OBS_RED : OBS_GREEN;
         h.badge = st.paused ? "PAUSE" : "LIVE";
@@ -409,6 +422,10 @@ static void retune(uint32_t mhz)
     if (mhz < CHIP_TUNE_MIN_MHZ) mhz = CHIP_TUNE_MIN_MHZ;
     if (mhz > CHIP_TUNE_MAX_MHZ) mhz = CHIP_TUNE_MAX_MHZ;
     st.mhz = mhz;
+    if (!s_keep_chan) {
+        s_chan_g = s_chan_i = -1;   // tuned by hand: no longer on a preset
+        if (st.step == STEP_CH) st.step = 0;
+    }
     esp_err_t err = tune(mhz);
     ESP_LOGI(TAG, "tune %lu MHz: %s", (unsigned long)mhz, esp_err_to_name(err));
     s_hdr_drawn = 0;
@@ -501,9 +518,20 @@ static void enter_menu(menu_screen_t screen)
 {
     if (st.mode == MODE_FIND) find_exit();
     st.mode = MODE_MENU;
+    s_tuning = false;
     mode_gain();
     st.paused = false;
     menu_show(screen, find_default_khz());
+}
+
+// The Tune screen runs in menu mode: no capture while it is up.
+static void enter_tune(void)
+{
+    if (st.mode == MODE_FIND) find_exit();
+    st.mode = MODE_MENU;
+    s_tuning = true;
+    st.paused = false;
+    tune_show(st.mhz);
 }
 
 static void leave_find(void)
@@ -563,6 +591,27 @@ static touch_cal_t *s_cal;
 
 static void on_menu_tap(int x, int y)
 {
+    if (s_tuning) {
+        const tune_action_t a = tune_tap(x, y);
+        if (a == TUNE_NONE) return;
+        s_tuning = false;
+        if (a == TUNE_BACK) {
+            enter_live(st.mhz);
+            return;
+        }
+        uint32_t mhz;
+        int g, i;
+        tune_result(&mhz, &g, &i);
+        enter_live(mhz);
+        if (g >= 0) {
+            s_chan_g = g;
+            s_chan_i = i;
+            st.step = STEP_CH;
+            s_hdr_drawn = 0;
+            draw_buttons();
+        }
+        return;
+    }
     switch (menu_tap(x, y)) {
     case MENU_GO_LIVE: enter_live(st.mhz); break;
     case MENU_GO_PAN: enter_pan(); break;
@@ -597,6 +646,11 @@ static void on_tap(int x, int y)
         else if (r == FIND_MENU) enter_menu(MENU_HOME);
         return;
     }
+    const ui_rect_t *hd = &ui()->header;
+    if (st.mode == MODE_LIVE && x >= hd->x && x < hd->x + hd->w && y >= hd->y && y < hd->y + hd->h) {
+        enter_tune();
+        return;
+    }
     const int b = ui_button_at(x, y);
     if (b >= 0) {
         const bool live = st.mode == MODE_LIVE;
@@ -606,8 +660,14 @@ static void on_tap(int x, int y)
         case UI_LEFT:
         case UI_RIGHT: {
             const int dir = b == UI_LEFT ? -1 : 1;
-            if (live) {
-                retune((uint32_t)((int32_t)st.mhz + dir * STEPS[st.step]));
+            const preset_group_t *pg = presets_group(s_chan_g);
+            if (live && st.step == STEP_CH && pg && pg->n) {
+                s_chan_i = (s_chan_i + dir + pg->n) % pg->n;   // wraps round the group
+                s_keep_chan = true;
+                retune(pg->item[s_chan_i].mhz);
+                s_keep_chan = false;
+            } else if (live) {
+                retune((uint32_t)((int32_t)st.mhz + dir * STEPS[st.step < 0 ? 0 : st.step]));
             } else if (span < band_hi_khz() - band_lo_khz()) {
                 view_set(centre + dir * span / 2, span);
                 enter_pan();
@@ -633,7 +693,10 @@ static void on_tap(int x, int y)
         }
         case UI_OPT1:
             if (live) {
-                st.step = (st.step + 1) % (int)sizeof STEPS;
+                // CH (only while on a preset) -> 1M -> 5M -> 20M -> CH ...
+                st.step = st.step + 1;
+                if (st.step >= (int)sizeof STEPS) st.step = s_chan_g >= 0 ? STEP_CH : 0;
+                s_hdr_drawn = 0;
             } else {
                 st.band = (st.band + 1) % (int)(sizeof BANDS / sizeof BANDS[0]);
                 view_reset();
@@ -1089,7 +1152,8 @@ void scanner_run(touch_cal_t *cal)
             if (st.mode == MODE_FIND) {
                 find_redraw();
             } else if (st.mode == MODE_MENU) {
-                menu_show(menu_screen(), find_default_khz());
+                if (s_tuning) tune_redraw();
+                else menu_show(menu_screen(), find_default_khz());
             } else {
                 clear_traces();
                 redraw_chrome();
@@ -1128,7 +1192,7 @@ void scanner_run(touch_cal_t *cal)
         }
 
         if (st.mode == MODE_MENU) {
-            menu_tick();
+            if (!s_tuning) menu_tick();
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }

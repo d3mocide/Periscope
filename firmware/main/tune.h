@@ -1,0 +1,16 @@
+// Tune screen: type a frequency, pick a preset channel, or a recent one.
+// Opened from Live by tapping the header. Geometry follows the screen size,
+// so one layout serves 240x320, 320x240 and 320x480.
+#pragma once
+
+#include <stdint.h>
+
+typedef enum { TUNE_NONE, TUNE_BACK, TUNE_GO } tune_action_t;
+
+// Draws the screen; cur_mhz is shown and pre-fills nothing.
+void tune_show(uint32_t cur_mhz);
+void tune_redraw(void);
+tune_action_t tune_tap(int x, int y);
+// After TUNE_GO: the frequency, and the preset it came from (group -1: typed
+// or recent).
+void tune_result(uint32_t *mhz, int *group, int *index);

@@ -12,6 +12,7 @@
 #include "dsp.h"
 
 #include "board.h"
+#include "driver/gpio.h"
 #if BOARD_CONSOLE_USJ
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
@@ -170,6 +171,16 @@ static void cmd_impl(char *line)
         for (unsigned i = 0; i < len; i++) printf(" %02x", phy_param[off + i]);
         printf("\n");
 #endif
+    } else if (!strcmp(argv[0], "pin") && argc == 3) {
+        // bench: drive a GPIO as an output (pin identification on new boards)
+        const int n = atoi(argv[1]), v = atoi(argv[2]) != 0;
+        if (n < 0 || n >= GPIO_NUM_MAX || !GPIO_IS_VALID_OUTPUT_GPIO(n)) {
+            printf("@ERR pin %d is not an output\n", n);
+            return;
+        }
+        gpio_set_direction(n, GPIO_MODE_INPUT_OUTPUT);
+        gpio_set_level(n, v);
+        printf("@OK pin %d=%d read %d\n", n, v, gpio_get_level(n));
     } else if (!strcmp(argv[0], "rxon")) {
         capture_rx_on();
         printf("@OK rxon\n");

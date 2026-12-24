@@ -86,6 +86,13 @@ The radio side for both boards is
       a write and read-back.
     - LED: red 22, green 16, blue 17 lit in order.
     - Speaker: GPIO 26 with the amp enable on GPIO 4 low. It chirped.
+  - **2.8" LED correction (same day):**
+    - Red is **GPIO 4**, not the vendor page's IO22.
+    - Symptom: red stayed lit, because the firmware drove GPIO 4 low as an
+      "amp enable".
+    - `pin 4 1` turned it off.
+    - Afterwards: R, G, B lit in order, then off. The speaker still chirps
+      with no enable pin, so the board has none.
   - **2.8", not checked yet:**
     - Display MISO (GPIO 12): the ID reads were all zeros.
     - The IRQ pin (36), BOOT (0) and battery ADC (34).

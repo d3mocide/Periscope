@@ -19,7 +19,10 @@ itself; no PC or phone is needed.
 ## Status
 
 Working on the NM-CYD-C5: live spectrum and waterfall, the wide-band
-panorama, Find, the boot self-test, settings, portrait and landscape. Next is
+panorama, Find, the Tune screen, the boot self-test, settings, portrait and
+landscape. **Periscope Lite** (2.4 GHz only) runs on the original-ESP32
+ESP32-2432S028R 2.8" CYD and the ESP32-32E 3.5" board. It is in bring-up;
+see [Hardware](#hardware). Next is
 signal classification and FPV drone detection (P5). See
 [ROADMAP.md](ROADMAP.md) for each phase and its exit gate, and
 [WORKLOG.md](WORKLOG.md) for the bench record.
@@ -29,6 +32,19 @@ signal classification and FPV drone detection (P5). See
 - **Live:** spectrum and waterfall around one frequency at 4, 10, 20, 40 or
   80 MS/s (up to 80 MHz wide), 512-bin FFT with averaging and peak hold. Tap
   a point to tune there; drag sideways to retune.
+- **Tune:** tap the frequency at the top of Live.
+  - Type a frequency on the keypad, or pick a preset channel:
+    - Wi-Fi 2.4 GHz.
+    - Bluetooth LE advertising.
+    - Wi-Fi 5 GHz.
+    - 5.8 GHz FPV bands A, B, E, F and R.
+  - Or pick one of the last six frequencies.
+  - After a preset, STEP reads **CH** and `<` `>` step through that group's
+    channels.
+  - Groups this chip can't tune are hidden.
+  - Your own groups load from `presets.csv` on the SD card, one
+    `group,label,MHz` line per channel (up to 16 per group). For example:
+    `Drones,DJI1,5745`.
 - **Panorama:** sweeps a whole band and stitches it into one picture.
   - Bands: 2.4 GHz (2400–2500 MHz), wide 2.4 GHz (2200–2650 MHz) and 5 GHz
     (5150–5850 MHz).
@@ -65,7 +81,7 @@ Every mode uses the same buttons:
 
 | Button | Live | Panorama | Find |
 |---|---|---|---|
-| `<` `>` | retune by the step | move the view by half its width | move the target by half the window |
+| `<` `>` | retune by the step (CH: next preset channel) | move the view by half its width | move the target by half the window |
 | `−` `+` | wider / narrower rate | zoom out / in | wider / narrower window |
 | options | step, averaging, hold | band, averaging, hold | tone, peak clear, back |
 | MENU | modes and settings | | |
@@ -97,11 +113,15 @@ On the NM-CYD-C5, portrait, averaging 4 unless noted:
 
 One board, no wiring. Pin notes: [docs/hardware/nm-cyd-c5.md](docs/hardware/nm-cyd-c5.md).
 
-This is the only supported board for now. A normal CYD uses the original
-ESP32. It has a similar capture path, but only for 2.4 GHz, with different
-registers, and our clean-room spec so far covers only the C5. A 2.4 GHz-only
-"Periscope Lite" for the normal CYD is a possible later target
-([D-1](docs/DECISIONS.md)).
+**Periscope Lite** (original ESP32, 2.4 GHz only, no PSRAM, portrait only),
+from [docs/esp32-capture-mechanism.md](docs/esp32-capture-mechanism.md):
+
+- **ESP32-2432S028R** 2.8" CYD (ILI9341, 240×320).
+- **ESP32-32E 3.5"** E32R35T (ST7796, 320×480, its own layout).
+
+Live, Panorama, Find and Tune run on both. Pin notes and bench results:
+[docs/hardware/esp32-lite-boards.md](docs/hardware/esp32-lite-boards.md).
+Lite releases are tagged `lite-v*`.
 
 ## Install
 
@@ -138,8 +158,10 @@ Version tags (`v*`) also attach the merged image to a GitHub release.
 
 ## Serial console
 
-The USB port also carries a text console at 115200 baud for bench work.
-Replies start with `@`.
+The USB port also carries a text console at 115200 baud for bench work
+(UART0 through the CH340 on Lite boards). Replies start with `@`. Lite rates
+are `0` 80, `1` 40 and `2` 16 MS/s; Lite panorama bands are `0` 2.4 and `1`
+2.4W.
 
 | Command | What it does |
 |---|---|
@@ -152,6 +174,7 @@ Replies start with `@`.
 | `gain <idx\|-1>`, `pangain <idx\|-1>` | Force the receive gain (or AGC); panorama gain |
 | `pwr <MHz> <n>` | Capture power percentiles and clip count at one frequency |
 | `heap`, `tasks` | Memory and task stack use |
+| `pin <gpio> <0\|1>` | Drive a GPIO (pin identification on a new board) |
 | `dsptest`, `panfft`, `rd`, `pp`, `rxon`, `ping` | Diagnostics |
 
 `tools/periscope_cap.py` pulls a raw capture to the PC for plotting. Captures

@@ -12,6 +12,7 @@
 #include "display.h"
 #include "dsp.h"
 #include "orient.h"
+#include "presets.h"
 #include "extras.h"
 #include "obs_theme.h"
 #include "scanner.h"
@@ -179,6 +180,9 @@ void app_main(void)
     if (sd_err == ESP_OK) snprintf(d, sizeof d, "%lu MB", (unsigned long)sdcard_size_mb());
     if (sd_err == ESP_OK) boot_done(BOOT_OK, d);
     else boot_done(BOOT_NONE, "NO CARD");
+
+    presets_init();
+    if (sd_err == ESP_OK) presets_load_sd();
 
     boot_step("SD R/W");
     if (sd_err == ESP_OK) boot_done_err(sdcard_selftest(), "WRITE+READ");
