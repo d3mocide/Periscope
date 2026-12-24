@@ -4,6 +4,138 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-25 — Diamond-rectangle tags, 5 selectable themes with color waves, dropped RX-only clutter
+
+**Why:** Will liked the Avionics Graphite + Plasma Amber direction, and asked
+to: (1) drop the repetitive `RX ONLY` badges/banners, (2) turn the folder-tab
+pills into symmetric diamond-rectangles, and (3) add selectable themes with
+different waterfall color waves in Settings.
+
+**What:**
+- **5 runtime themes (`obs_theme.h`, `obs_theme.c`, `settings.h`, `main.c`):**
+  all theme palettes and 7-stop waterfall ramps live in flash `.rodata` (1 byte
+  runtime state, persisted in NVS key `theme`, loaded before Boot POST):
+  - `AMBER` — Avionics Graphite + Plasma Amber / Blackbody Inferno waterfall
+  - `PHOSPHOR` — Observatory Field Green / CRT Phosphor thermal wave
+  - `COBALT` — Sonar Cobalt-Ice / Viridis-Plasma wave
+  - `CRIMSON` — Night-Ops Cockpit Red / Dark-Adapted Magma wave
+  - `MONO` — Lab Monochrome Silver + Swiss Red peak / Grayscale wave
+- **Settings → `THEME` (`menu.c`):** top row of Settings (7 rows portrait;
+  full-width top row + 2×3 grid landscape) with a live 6-chip preview swatch of
+  the theme's waterfall ramp. Tapping cycles themes and redraws immediately;
+  `scanner.c` automatically rebuilds its 256-entry waterfall LUT (`s_pal`) on
+  theme change and `find.c` tracks `obs_theme()->find_ramp_min`.
+- **Elongated octagon tags & cards (`obs_gfx.c`):** `obs_pill()` now renders
+  symmetric flat-tipped elongated octagons (4 px 45° chamfers on all four
+  corners, matching `obs_card()` and `obs_aperture()`) instead of top-chamfered
+  folder tabs, and `obs_card()` clips all four corners symmetrically.
+- **Unified Option C Home & machined hardware glyphs (`menu.c`):** aligned
+  Portrait and Landscape Home to one shared grammar — full-width masthead
+  (shared Lens Core mark, `PERISCOPE`, `RF SPECTRUM SCANNER`, hairline divider,
+  `2.4 / 5.8 GHZ` and `80 MHZ` spec stack), three equal RF mode cards (`01 LIVE`,
+  `02 PANORAMA`, `03 FIND`) with bold geometric hardware glyphs and zero filler
+  subtitles, plus a centered two-button `SETTINGS` | `SYSTEM` dock along the
+  bottom.
+
+**Verification:**
+- Visually inspected Portrait, Landscape, and all 5 themes side-by-side in host
+  renders.
+- Clean ESP-IDF v5.5.6 build (`periscope.bin` `0xd2090`, 18% free);
+  `check_no_tx.py` OK; `bank1_guard.ld` OK (`_bss_end = 0x4081e418`, 7.0 KB
+  headroom).
+- Flashed to NM-CYD-C5; cycled all 5 themes via Settings tap (`120, 55`),
+  verified Pan 2.4G at `22.2–22.3 sweeps/s` (`15.2 ms` draw) and `66,347 B`
+  internal heap free. Needs Will's eyes on hardware.
+
+---
+
+## 2026-12-25 — Avionics Graphite & Plasma Amber palette, Blackbody Inferno waterfall, typographic Home grid
+
+**Why:** Will liked the layout direction and contrast jump of v2, but called out
+two remaining issues: the neon cyan + amber + coral palette still felt
+"vibe-coded", and the fake mini-SVG waveforms/bars on the Home menu tiles felt
+cheesy.
+
+**What:**
+- **Restrained hardware palette (`obs_theme.h`, `ui.c`):** dropped all blue/cyan
+  surface tinting in favor of ~90% achromatic matte graphite (`#111110`), true
+  black (`#000000`), gunmetal hairlines (`#363430`), warm alabaster white
+  (`#EDEBE6`), and tungsten grey (`#8F8C84`), accented by one primary **Plasma
+  Amber (`#F5A623`)** phosphor and surgical **Swiss Signal Vermilion
+  (`#E8452C`)** for peak-hold and FIND lock (plus subtle sage `#6FD688` strictly
+  for `OK` / `PASSIVE RX` verification dots).
+- **Scientific Blackbody Inferno waterfall (`obs_gfx.c`, `find.c`):** replaced
+  the cyan/amber ramp with a true blackbody thermal ramp (`#000000` → obsidian
+  → violet-plum `#4A1066` → vermilion `#B82646` → molten orange `#F06E1A` →
+  plasma gold `#FBC236` → white-hot `#FFFCE8`).
+- **Pure typographic Home grid (`menu.c`):** removed all decorative clipart
+  mini-graphics (`draw_mini_scope`, `draw_mini_pan`, `draw_mini_find`) and small
+  card icons. Replaced with monospace channel indices (`01`–`05`), bold Chakra
+  Petch hierarchy, precision `+` registration crosshairs on the masthead rule,
+  and real device state (`80 MS/S`, `2.4 / 5 GHZ`, target MHz, live free RAM).
+
+**Verification:**
+- Visually verified all 14 host-rendered screens (Portrait + Landscape).
+- Clean ESP-IDF v5.5.6 build (`periscope.bin` `0xd17e0`, 18% free);
+  `check_no_tx.py` OK; `bank1_guard.ld` OK (`_bss_end = 0x4081e410`).
+- Flashed to NM-CYD-C5; verified all 5 Home tile hitboxes (`01`–`05`) + `BACK`,
+  Pan 2.4G at `23.0–23.1 sweeps/s` (`14.7 ms` draw), and `65,723 B` internal
+  RAM free. Needs Will's eyes on hardware.
+
+---
+
+## 2026-12-25 — Abyssal Optics palette, Optical Deck home, and plasma waterfall
+
+**Why:** Will checked the first Observatory UI on the physical ST7789 panel
+(`IMG_2407`, `IMG_2408`) and gave three pieces of hardware-grounded feedback:
+1. The purple-tinted Void Ink (`#0B090D`) and Panel Dark (`#151018`) picked up
+   blue-violet backlight wash on the 2.8" panel, and the green/yellow waterfall
+   blended real Wi-Fi energy into greenish static.
+2. The top-left/side accent "fingernail" bars on cards and buttons felt too
+   busy/Oscilla-specific; Periscope needed its own identity within the mystic
+   techno language.
+3. The five-row stacked Home menu was too generic.
+
+**What:**
+- **Abyssal Optics palette (`obs_theme.h`, `display.c`):** switched primary
+  ground and waterfall floor to true black (`#000000`) to eliminate ST7789
+  purple backlight bleed; elevated cards to deep Hull Slate (`#0B141A`) with
+  Sonar Steel (`#244254`) borders; replaced Oscilla's green/pink pair with
+  Periscope's own **Electric Cyan (`#32E6FF`)**, **Solar Amber (`#FFB830`)**,
+  **Plasma Coral (`#FF4D5A`)**, **Ice Phosphor (`#EAF4F8`)**, and **Phosphor
+  Mint (`#46F2A1`)** for verified OK / passive-RX states.
+- **Abyssal Plasma waterfall (`obs_gfx.c`, `scanner.c`, `find.c`):** new
+  high-contrast RF ramp (`#000000` → midnight abyss → deep cobalt `#0A3A94` →
+  Electric Cyan `#00DCFF` → Solar Amber `#FFB830` → Plasma Coral `#FF3358` →
+  white-hot `#FFF8EC`), with waterfall floor threshold raised from `−5.0 dB` to
+  `+1.5 dB` (`WF_LO_DB10 = 15`, `WF_SPAN_DB10 = 420`) so median thermal noise
+  stays pitch-black and real signals pop cleanly off the display.
+- **No bar fingernails (`obs_gfx.c`, `ui.c`, `boot.c`):** replaced top/side
+  accent bars on cards, headers, and buttons with symmetric top-right +
+  bottom-left chamfers, precision corner L-reticles, subtle split header rails,
+  and a small diamond LED indicator on active toggles (`HOLD`, `TONE`).
+- **Asymmetric Optical Deck Home (`menu.c`):** replaced the 5-row generic list
+  with an asymmetric launcher featuring a Hero Periscope Prism crest and
+  bespoke vector mini-visualizations inside the three RF cards:
+  - **Portrait:** Hero Crest → full-width `LIVE SCOPE` card (mini FFT spectrum
+    curve + peak diamond) → twin `PANORAMA` (wideband channel bars + lock
+    brackets) & `SIGNAL FIND` (sacred hex target-lock reticle) cards → twin
+    `SETTINGS` & `SYSTEM` utility cards.
+  - **Landscape:** tall left `LIVE SCOPE` hero card, stacked `PANORAMA` and
+    `SIGNAL FIND` cards on the right, and a 3-bay bottom utility strip
+    (`SETTINGS`, `SYSTEM`, `NO TX` status).
+
+**Verification:**
+- Visually inspected all 14 updated host-rendered screens (Portrait + Landscape).
+- Clean ESP-IDF v5.5.6 build (`periscope.bin` `0xd1a30`, 18% free);
+  `check_no_tx.py` OK; `bank1_guard.ld` OK (`_bss_end = 0x4081e410`).
+- Flashed to NM-CYD-C5 and verified every Optical Deck Home hitbox (`LIVE`,
+  `PAN`, `FIND`, `SETTINGS`, `SYSTEM`, `BACK`) via console `tap` plus Pan 2.4G
+  at `23.0–23.1 sweeps/s` (`14.4 ms` draw) and `65,723 B` internal heap free.
+- Needs Will's eyes on the physical ST7789 panel.
+
+---
+
 ## 2026-12-25 — Observatory UI redesign (both portrait and landscape)
 
 **Why:** Will wanted the basic 5×7 blocky-box UI upgraded with the Observatory

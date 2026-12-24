@@ -38,9 +38,11 @@ static const char *TAG = "scan";
 // Spectrum scale: floor - 10 dB at the bottom, 60 dB span.
 #define SPEC_BOTTOM_DB10  (-100)
 #define SPEC_DB10_PER_PX  (600.0 / SPEC_H)
-// Waterfall colour: floor - 5 dB .. floor + 45 dB over the palette.
-#define WF_LO_DB10        (-50)
-#define WF_SPAN_DB10      500
+// Waterfall colour: floor + 1.5 dB .. floor + 43.5 dB over the Abyssal Plasma ramp.
+// Keeping floor + 1.5 dB at index 0 keeps the noise floor pitch-black on the ST7789
+// so real Wi-Fi/BLE/narrowband energy pops with maximum contrast.
+#define WF_LO_DB10        15
+#define WF_SPAN_DB10      420
 
 // ---- Live mode tables ----
 static const uint8_t RATE_DIV[] = { 0, 1, 2, 3, 5 };          // 80, 40, 20, 10, 4 MS/s
@@ -97,8 +99,7 @@ static uint16_t *s_line;                    // one waterfall row, big-endian (DM
 static int16_t *s_sort;                     // pan: scratch for the floor median
 static uint32_t s_retunes;                  // retunes since boot (each may emit, D-6)
 
-static const uint16_t NODATA_SPEC = OBS_BE_BORDER;
-static const uint16_t NODATA_WF = OBS_BE_PANEL_DARK;
+static uint8_t s_pal_theme = 0xff;          // theme id currently baked into s_pal
 static int64_t s_hdr_drawn;                 // last header refresh, us (0 = force redraw)
 
 static volatile int s_req_rate = -1, s_req_avg = -1;   // console requests (live)
@@ -127,6 +128,7 @@ static void make_palette(void)
     for (int i = 0; i < 256; i++) {
         s_pal[i] = DISPLAY_BE(obs_thermal_color(i));
     }
+    s_pal_theme = obs_theme_id();
 }
 
 static bool rx_ok_khz(int32_t khz)
@@ -175,19 +177,27 @@ static void spec_row(int y, uint16_t *row, void *vctx)
     const bool corner_y = (y < 6 || y >= sh - 6);
     const int q1 = cols / 4, q2 = cols / 2, q3 = (cols * 3) / 4;
 
+    const uint16_t bg_be = OBS_BE_VOID_INK;
+    const uint16_t panel_be = OBS_BE_PANEL_DARK;
+    const uint16_t border_be = OBS_BE_BORDER;
+    const uint16_t track_be = OBS_BE_TRACK_DARK;
+    const uint16_t dim_be = OBS_BE_DIM_GREEN;
+    const uint16_t pink_be = OBS_BE_PINK;
+    const uint16_t paper_be = OBS_BE_PAPER;
+
     for (int c = 0; c < cols; c++) {
         if (!s_valid[c]) {
-            row[c] = ((c + y) & 3) ? OBS_BE_PANEL_DARK : NODATA_SPEC;
+            row[c] = ((c + y) & 3) ? panel_be : border_be;
             continue;
         }
-        uint16_t px = OBS_BE_VOID_INK;
-        if (zero_line && ((c & 3) < 2)) px = OBS_BE_DIM_GREEN;
-        else if (grid && ((c & 3) == 0)) px = OBS_BE_TRACK_DARK;
-        else if (vdot && (c == q1 || c == q2 || c == q3)) px = OBS_BE_TRACK_DARK;
+        uint16_t px = bg_be;
+        if (zero_line && ((c & 3) < 2)) px = dim_be;
+        else if (grid && ((c & 3) == 0)) px = track_be;
+        else if (vdot && (c == q1 || c == q2 || c == q3)) px = track_be;
 
         // Subtle left-edge 10 dB scale tick marks + center LO datum ticks
-        if ((grid || zero_line) && c < 3) px = OBS_BE_DIM_GREEN;
-        if (live && c == q2 && (y < 4 || y >= sh - 4)) px = OBS_BE_DIM_GREEN;
+        if ((grid || zero_line) && c < 3) px = dim_be;
+        if (live && c == q2 && (y < 4 || y >= sh - 4)) px = dim_be;
 
         const int v = s_col[c] - s_floor;
         if (v >= crest_hi) px = fill;
@@ -195,7 +205,7 @@ static void spec_row(int y, uint16_t *row, void *vctx)
 
         if (hold) {
             const int h = s_hold[c] - s_floor;
-            if (h >= level && h < crest_hi) px = OBS_BE_PINK;
+            if (h >= level && h < crest_hi) px = pink_be;
         }
 
         // Subtle Observatory corner L-brackets (6 px arms)
@@ -205,7 +215,7 @@ static void spec_row(int y, uint16_t *row, void *vctx)
         row[c] = px;
     }
 
-    // Active peak diamond reticle in Signal Pink (above the strongest column)
+    // Active peak diamond reticle (above the strongest column)
     if (sc->pk_y >= 0) {
         const int dy = abs(y - sc->pk_y);
         if (dy <= 2) {
@@ -213,7 +223,7 @@ static void spec_row(int y, uint16_t *row, void *vctx)
             for (int dx = -span; dx <= span; dx++) {
                 const int cx = sc->pk_col + dx;
                 if (cx > 0 && cx < cols - 1) {
-                    row[cx] = (dy == 0 && dx == 0) ? OBS_BE_PAPER : OBS_BE_PINK;
+                    row[cx] = (dy == 0 && dx == 0) ? paper_be : pink_be;
                 }
             }
         }
@@ -222,10 +232,12 @@ static void spec_row(int y, uint16_t *row, void *vctx)
 
 static void push_waterfall_line(void)
 {
+    if (s_pal_theme != obs_theme_id()) make_palette();
+    const uint16_t nodata_be = OBS_BE_PANEL_DARK;
     uint16_t *line = s_line;
     for (int c = 0; c < COLS; c++) {
         if (!s_valid[c]) {
-            line[c] = NODATA_WF;
+            line[c] = nodata_be;
             continue;
         }
         int idx = (s_col[c] - s_floor - WF_LO_DB10) * 256 / WF_SPAN_DB10;

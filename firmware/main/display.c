@@ -125,7 +125,7 @@ esp_err_t display_init(void)
     bus_unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "panel init");
 
-    display_fill(0, 0, DISPLAY_W, DISPLAY_H, RGB565(0x0B, 0x09, 0x0D));
+    display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
     display_backlight(true);
     ESP_LOGI(TAG, "ST7789 up: %dx%d, pclk %d Hz", DISPLAY_W, DISPLAY_H, LCD_PCLK_HZ);
     return ESP_OK;
@@ -160,7 +160,7 @@ void display_set_mode(bool landscape, int v)
     esp_lcd_panel_swap_xy(s_panel, s_land);
     esp_lcd_panel_mirror(s_panel, s_land ? s_variant == 0 : s_variant != 0, s_variant != 0);
     bus_unlock();
-    display_fill(0, 0, DISPLAY_W, DISPLAY_H, RGB565(0x0B, 0x09, 0x0D));
+    display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
 }
 
 int display_variant(void)
@@ -186,9 +186,7 @@ void display_scroll_area(int top, int height, int width)
         if (height <= 0 || width <= 0 || width > DISPLAY_MAX_W || top < 0 || top + height > s_h) return;
         if (!s_sw) s_sw = heap_caps_malloc(PANEL_W * DISPLAY_MAX_W * 2, MALLOC_CAP_SPIRAM);
         if (!s_sw) return;
-        const uint16_t bg_be = DISPLAY_BE(RGB565(0x0B, 0x09, 0x0D));
-        const int n = height * width;
-        for (int i = 0; i < n; i++) s_sw[i] = bg_be;
+        memset(s_sw, 0, (size_t)height * width * 2);
         s_sw_top = top;
         s_sw_h = height;
         s_sw_w = width;

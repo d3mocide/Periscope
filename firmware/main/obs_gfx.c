@@ -193,27 +193,36 @@ void obs_target_lock(obs_canvas_t *c, int cx, int cy, int half, int arm, uint16_
     obs_vline(c, cx + half, cy + half - arm, cy + half, color);
 }
 
-void obs_card(obs_canvas_t *c, int x, int y, int w, int h, uint16_t fill, uint16_t border, uint16_t accent)
+void obs_card(obs_canvas_t *c, int x, int y, int w, int h, uint16_t fill, uint16_t border, uint16_t corner_accent)
 {
-    if (y + h <= c->oy || y >= c->oy + c->h || w < 8 || h < 8) return;
-    const int ch = 4;   // top-right chamfer size
-    // Fill interior (skip chamfered top-right triangle)
+    if (y + h <= c->oy || y >= c->oy + c->h || w < 12 || h < 10) return;
+    // Symmetric 4-corner chamfered diamond-rectangle (no folder-tab asymmetry)
+    const int ch = min_i(4, (h - 2) / 2);
+    const int x1 = x + w - 1, y1 = y + h - 1;
     for (int r = 1; r < h - 1; r++) {
         const int py = y + r;
         if (py < c->oy || py >= c->oy + c->h) continue;
-        const int trim = (r < ch) ? (ch - r) : 0;
-        obs_hline(c, x + 1, x + w - 2 - trim, py, fill);
+        int trim = 0;
+        if (r < ch) trim = ch - r;
+        else if (r > h - 1 - ch) trim = r - (h - 1 - ch);
+        obs_hline(c, x + 1 + trim, x1 - 1 - trim, py, fill);
     }
-    // Chamfered outline
-    obs_hline(c, x, x + w - 1 - ch, y, border);
-    obs_line(c, x + w - 1 - ch, y, x + w - 1, y + ch, border);
-    obs_vline(c, x + w - 1, y + ch, y + h - 1, border);
-    obs_hline(c, x, x + w - 1, y + h - 1, border);
-    obs_vline(c, x, y, y + h - 1, border);
-    // Optional top-left accent bar
-    if (accent) {
-        const int aw = min_i(32, w - ch - 4);
-        if (aw > 0) obs_fill(c, x, y, aw, 2, accent);
+    // Symmetric octagonal outline
+    obs_hline(c, x + ch, x1 - ch, y, border);
+    obs_line(c, x1 - ch, y, x1, y + ch, border);
+    obs_vline(c, x1, y + ch, y1 - ch, border);
+    obs_line(c, x1, y1 - ch, x1 - ch, y1, border);
+    obs_hline(c, x + ch, x1 - ch, y1, border);
+    obs_line(c, x + ch, y1, x, y1 - ch, border);
+    obs_vline(c, x, y + ch, y1 - ch, border);
+    obs_line(c, x, y + ch, x + ch, y, border);
+
+    // Optional bright chamfer highlights on all 4 beveled corners
+    if (corner_accent) {
+        obs_line(c, x, y + ch, x + ch, y, corner_accent);
+        obs_line(c, x1 - ch, y, x1, y + ch, corner_accent);
+        obs_line(c, x, y1 - ch, x + ch, y1, corner_accent);
+        obs_line(c, x1, y1 - ch, x1 - ch, y1, corner_accent);
     }
 }
 
@@ -256,12 +265,11 @@ void obs_aperture(obs_canvas_t *c, int x, int y, int w, int h, uint16_t border, 
 
 void obs_pill(obs_canvas_t *c, int x, int y, int w, int h, const char *label, obs_badge_tone_t tone)
 {
-    if (y + h <= c->oy || y >= c->oy + c->h || w < 16 || h < 10) return;
+    if (y + h <= c->oy || y >= c->oy + c->h || w < 18 || h < 10) return;
     uint16_t fill, stroke, fg;
-    bool solid_dot = true;
     switch (tone) {
     case OBS_BADGE_LIVE:
-        fill = OBS_TRACK_DARK; stroke = OBS_GREEN; fg = OBS_GREEN; break;
+        fill = OBS_SEL_GLOW; stroke = OBS_GREEN; fg = OBS_GREEN; break;
     case OBS_BADGE_WARN:
         fill = OBS_SEL_GLOW; stroke = OBS_YELLOW; fg = OBS_YELLOW; break;
     case OBS_BADGE_PINK:
@@ -269,30 +277,32 @@ void obs_pill(obs_canvas_t *c, int x, int y, int w, int h, const char *label, ob
     case OBS_BADGE_FAULT:
         fill = OBS_RED_DARK; stroke = OBS_RED; fg = OBS_RED; break;
     default:
-        fill = OBS_PANEL_DARK; stroke = OBS_BORDER; fg = OBS_SLATE; solid_dot = false; break;
+        fill = OBS_PANEL_DARK; stroke = OBS_BORDER; fg = OBS_SLATE; break;
     }
-    const int ch = 3;
+    // Elongated octagon (flat-tipped diamond: 45-degree 4px chamfers on all 4 corners)
+    const int ch = min_i(4, (h - 4) / 2);
     const int x1 = x + w - 1, y1 = y + h - 1;
-    // Fill inside top-left and top-right chamfers
+    const int mid_lo = y + ch, mid_hi = y1 - ch;
     for (int r = 1; r < h - 1; r++) {
         const int py = y + r;
         if (py < c->oy || py >= c->oy + c->h) continue;
-        const int trim = (r < ch) ? (ch - r) : 0;
+        int trim = 0;
+        if (r < ch) trim = ch - r;
+        else if (r > h - 1 - ch) trim = r - (h - 1 - ch);
         obs_hline(c, x + 1 + trim, x1 - 1 - trim, py, fill);
     }
-    // Chamfered pill border
+    // Diamond-pointed outline
     obs_hline(c, x + ch, x1 - ch, y, stroke);
-    obs_line(c, x1 - ch, y, x1, y + ch, stroke);
-    obs_vline(c, x1, y + ch, y1, stroke);
-    obs_hline(c, x, x1, y1, stroke);
-    obs_vline(c, x, y + ch, y1, stroke);
-    obs_line(c, x, y + ch, x + ch, y, stroke);
-    // Indicator dot + centered micro label
-    const int dy = y + (h - 3) / 2;
-    if (solid_dot) obs_fill(c, x + 5, dy, 3, 3, fg);
-    else obs_rect(c, x + 5, dy, 3, 3, fg);
-    const int tx = x + 11 + ((w - 13) - (int)strlen(label) * 6) / 2;
-    obs_micro(c, max_i(x + 11, tx), y + (h - 7) / 2, label, fg, OBS_ALIGN_LEFT);
+    obs_hline(c, x + ch, x1 - ch, y1, stroke);
+    obs_line(c, x + ch, y, x, mid_lo, stroke);
+    obs_vline(c, x, mid_lo, mid_hi, stroke);
+    obs_line(c, x, mid_hi, x + ch, y1, stroke);
+    obs_line(c, x1 - ch, y, x1, mid_lo, stroke);
+    obs_vline(c, x1, mid_lo, mid_hi, stroke);
+    obs_line(c, x1, mid_hi, x1 - ch, y1, stroke);
+
+    // Centered crisp 1x micro label
+    obs_micro(c, x + w / 2, y + (h - 7) / 2, label, fg, OBS_ALIGN_CENTER);
 }
 
 void obs_seg_bar(obs_canvas_t *c, int x, int y, int w, int h, int segs, int pct, uint16_t color)
@@ -349,21 +359,78 @@ void obs_sigil(obs_canvas_t *c, int x, int y, obs_sigil_t s)
     }
 }
 
+static void draw_ellipse(obs_canvas_t *c, int cx, int cy, int rx, int ry, uint16_t color)
+{
+    if (rx <= 0 || ry <= 0 || cy + ry < c->oy || cy - ry >= c->oy + c->h) return;
+    int64_t rx2 = (int64_t)rx * rx, ry2 = (int64_t)ry * ry;
+    int64_t two_rx2 = 2 * rx2, two_ry2 = 2 * ry2;
+    int x = 0, y = ry;
+    int64_t px = 0, py = two_rx2 * y;
+    int64_t p = (int64_t)(ry2 - (rx2 * ry) + rx2 / 4);
+    while (px < py) {
+        obs_pixel(c, cx + x, cy + y, color);
+        obs_pixel(c, cx - x, cy + y, color);
+        obs_pixel(c, cx + x, cy - y, color);
+        obs_pixel(c, cx - x, cy - y, color);
+        x++;
+        px += two_ry2;
+        if (p < 0) {
+            p += ry2 + px;
+        } else {
+            y--;
+            py -= two_rx2;
+            p += ry2 + px - py;
+        }
+    }
+    p = ry2 * (int64_t)(2 * x + 1) * (2 * x + 1) / 4 + rx2 * (int64_t)(y - 1) * (y - 1) - rx2 * ry2;
+    while (y >= 0) {
+        obs_pixel(c, cx + x, cy + y, color);
+        obs_pixel(c, cx - x, cy + y, color);
+        obs_pixel(c, cx + x, cy - y, color);
+        obs_pixel(c, cx - x, cy - y, color);
+        y--;
+        py -= two_rx2;
+        if (p > 0) {
+            p += rx2 - py;
+        } else {
+            x++;
+            px += two_ry2;
+            p += rx2 - py + px;
+        }
+    }
+}
+
 void obs_periscope_mark(obs_canvas_t *c, int cx, int cy, int r)
 {
-    if (cy + r + 2 < c->oy || cy - r - 2 >= c->oy + c->h) return;
-    // Outer Field Green hexagonal aperture
+    if (cy + r + 2 < c->oy || cy - r - 2 >= c->oy + c->h || r < 6) return;
+    // Shared d3FRAG Lens Core mark: hexagonal field, orthogonal orbital paths,
+    // cream observation lens, and focal dot (no pink).
     obs_hexagon(c, cx, cy, r, OBS_GREEN);
-    // Subtle inner concentric reticle + orthogonal sightlines (no pink)
-    obs_circle(c, cx, cy, r * 65 / 100, OBS_DIM_GREEN);
-    obs_hline(c, cx - r - 2, cx - r / 2, cy, OBS_DIM_GREEN);
-    obs_hline(c, cx + r / 2, cx + r + 2, cy, OBS_DIM_GREEN);
-    obs_vline(c, cx, cy - r - 2, cy - r / 2, OBS_DIM_GREEN);
-    obs_vline(c, cx, cy + r / 2, cy + r + 2, OBS_DIM_GREEN);
-    // Crisp Paper Phosphor optical prism diamond
-    obs_diamond(c, cx, cy, r * 42 / 100, OBS_PAPER);
-    // Calibration Yellow focal dot
-    obs_fill_circle(c, cx, cy, max_i(2, r / 7), OBS_YELLOW);
+    const int rx_maj = (r * 80 + 50) / 100;
+    const int rx_min = (r * 34 + 50) / 100;
+    draw_ellipse(c, cx, cy, rx_min, rx_maj, OBS_DIM_GREEN);
+    draw_ellipse(c, cx, cy, rx_maj, rx_min, OBS_GREEN);
+
+    // 8-point observation lens outline in Paper Phosphor
+    const int lx = (r * 44 + 50) / 100;
+    const int lxm = (r * 28 + 50) / 100;
+    const int ly = (r * 26 + 50) / 100;
+    const int ly_mid = ly + 1;
+    const int pts[8][2] = {
+        { cx - lx,  cy },
+        { cx - lxm, cy - ly },
+        { cx,       cy - ly_mid },
+        { cx + lxm, cy - ly },
+        { cx + lx,  cy },
+        { cx + lxm, cy + ly },
+        { cx,       cy + ly_mid },
+        { cx - lxm, cy + ly },
+    };
+    for (int i = 0; i < 8; i++) {
+        const int n = (i + 1) & 7;
+        obs_line(c, pts[i][0], pts[i][1], pts[n][0], pts[n][1], OBS_PAPER);
+    }
+    obs_fill_circle(c, cx, cy, max_i(2, (r + 3) / 7), OBS_YELLOW);
 }
 
 static inline uint8_t clean_ch(unsigned char raw)
@@ -463,28 +530,13 @@ int obs_micro(obs_canvas_t *c, int x, int y, const char *s, uint16_t color, obs_
     return w;
 }
 
-// Perceptual Observatory Phosphor color ramp (0..255):
-//   0: Void Ink (#0B090D)
-//  36: Deep Teal-Emerald (#132A24)
-//  96: Dim Observatory Green (#4E7B3E)
-// 148: Field Green (#A8DF65)
-// 196: Calibration Yellow (#F5D658)
-// 232: Signal Pink (#F05D9D)
-// 255: Paper Phosphor (#F4ECD9)
+// Active theme's 7-stop RF waterfall / thermal color wave (0..255).
 uint16_t obs_thermal_color(int t)
 {
-    static const struct { uint8_t pos, r, g, b; } stops[] = {
-        {   0, 0x0B, 0x09, 0x0D },
-        {  36, 0x13, 0x2A, 0x24 },
-        {  96, 0x4E, 0x7B, 0x3E },
-        { 148, 0xA8, 0xDF, 0x65 },
-        { 196, 0xF5, 0xD6, 0x58 },
-        { 232, 0xF0, 0x5D, 0x9D },
-        { 255, 0xF4, 0xEC, 0xD9 },
-    };
-    if (t <= 0) return OBS_VOID_INK;
-    if (t >= 255) return OBS_PAPER;
-    for (size_t i = 0; i + 1 < sizeof(stops) / sizeof(stops[0]); i++) {
+    const obs_ramp_stop_t *stops = obs_theme()->ramp;
+    if (t <= 0) return RGB565(stops[0].r, stops[0].g, stops[0].b);
+    if (t >= 255) return RGB565(stops[6].r, stops[6].g, stops[6].b);
+    for (int i = 0; i < 6; i++) {
         if (t <= stops[i + 1].pos) {
             const int d = stops[i + 1].pos - stops[i].pos;
             const int f = t - stops[i].pos;
@@ -494,5 +546,5 @@ uint16_t obs_thermal_color(int t)
             return RGB565(r, g, b);
         }
     }
-    return OBS_PAPER;
+    return RGB565(stops[6].r, stops[6].g, stops[6].b);
 }

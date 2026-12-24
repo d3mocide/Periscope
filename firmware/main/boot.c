@@ -38,11 +38,11 @@ static uint16_t s_msg_color;
 
 static uint16_t map_msg_color(uint16_t c)
 {
-    if (c == COLOR_GREEN) return OBS_GREEN;
+    if (c == COLOR_GREEN) return OBS_OK_MINT;
     if (c == COLOR_YELLOW) return OBS_YELLOW;
     if (c == COLOR_RED) return OBS_RED;
     if (c == COLOR_GREY) return OBS_SLATE;
-    if (c == COLOR_CYAN) return OBS_PAPER;
+    if (c == COLOR_CYAN) return OBS_GREEN;
     return c;
 }
 
@@ -50,7 +50,7 @@ static void draw_row_into(obs_canvas_t *c, int i)
 {
     if (i < 0 || i >= MAX_ROWS || !s_rows[i].name[0]) return;
     static const char *const RES[] = { "OK", "FAIL", "NONE", "SKIP" };
-    static const uint16_t COL[] = { OBS_GREEN, OBS_RED, OBS_SLATE, OBS_BORDER };
+    const uint16_t COL[] = { OBS_OK_MINT, OBS_RED, OBS_SLATE, OBS_BORDER };
     const int y = ROW_Y0 + i * ROW_H;
     const int r = s_rows[i].result;
     const uint16_t rc = r < 0 ? OBS_YELLOW : COL[r];
@@ -85,8 +85,9 @@ static void draw_dock_into(obs_canvas_t *c)
 {
     const int dh = DISPLAY_H - DOCK_Y;
     obs_fill(c, 0, DOCK_Y, DISPLAY_W, dh, OBS_PANEL_DARK);
-    obs_hline(c, 0, DISPLAY_W - 1, DOCK_Y, OBS_DIM_GREEN);
-    obs_fill(c, 8, DOCK_Y - 1, 36, 2, OBS_GREEN);
+    obs_hline(c, 0, DISPLAY_W - 1, DOCK_Y, OBS_BORDER);
+    obs_hline(c, 0, 18, DOCK_Y, OBS_GREEN);
+    obs_hline(c, DISPLAY_W - 19, DISPLAY_W - 1, DOCK_Y, OBS_GREEN);
 
     const int pct = s_total ? (s_n * 100 / s_total) : 0;
     const int segs = LAND ? 32 : 24;
@@ -105,8 +106,9 @@ static void draw_full_cb(obs_canvas_t *c, void *ctx)
 
     // Header band
     obs_fill(c, 0, 0, DISPLAY_W, HDR_H, OBS_PANEL_DARK);
-    obs_hline(c, 0, DISPLAY_W - 1, HDR_H - 1, OBS_DIM_GREEN);
-    obs_fill(c, 8, HDR_H - 2, 40, 2, OBS_GREEN);
+    obs_hline(c, 0, DISPLAY_W - 1, HDR_H - 1, OBS_BORDER);
+    obs_hline(c, 0, 18, HDR_H - 1, OBS_GREEN);
+    obs_hline(c, DISPLAY_W - 19, DISPLAY_W - 1, HDR_H - 1, OBS_GREEN);
 
     const int mr = LAND ? 11 : 13;
     obs_periscope_mark(c, 22, HDR_H / 2, mr);

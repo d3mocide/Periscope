@@ -12,6 +12,7 @@
 #include "dsp.h"
 #include "orient.h"
 #include "extras.h"
+#include "obs_theme.h"
 #include "scanner.h"
 #include "sdcard.h"
 #include "settings.h"
@@ -134,6 +135,7 @@ void app_main(void)
 
     esp_err_t disp_err = display_init();
     if (disp_err != ESP_OK) ESP_LOGE(TAG, "display init failed: %s", esp_err_to_name(disp_err));
+    obs_theme_set(settings_get(SET_THEME, OBS_THEME_AMBER));
     orient_init();
     boot_begin(BOOT_STEPS);
     boot_message("HOLD BOOT AT RESET TO RECALIBRATE TOUCH", COLOR_GREY);

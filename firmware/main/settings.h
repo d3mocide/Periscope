@@ -8,6 +8,7 @@
 #define SET_LAST_BAND   "last_band"    // panorama band index
 #define SET_FIND_BEEP   "find_beep"    // Find opens with beeps on
 #define SET_FIND_LED    "find_led"     // Find drives the RGB LED
+#define SET_THEME       "theme"        // 0..4: AMBER, PHOSPHOR, COBALT, CRIMSON, MONO
 
 uint8_t settings_get(const char *key, uint8_t dflt);
 // Writes only when the value changes (cached), so mode switches don't wear flash.

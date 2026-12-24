@@ -60,8 +60,9 @@ void obs_hexagon(obs_canvas_t *c, int cx, int cy, int r, uint16_t color);
 void obs_diamond(obs_canvas_t *c, int cx, int cy, int r, uint16_t color);
 void obs_diamond_fill(obs_canvas_t *c, int cx, int cy, int r, uint16_t color);
 void obs_target_lock(obs_canvas_t *c, int cx, int cy, int half, int arm, uint16_t color);
-// Chamfered card: dark fill, clipped top-right corner, border, optional top accent bar.
-void obs_card(obs_canvas_t *c, int x, int y, int w, int h, uint16_t fill, uint16_t border, uint16_t accent);
+// Chamfered card: dark fill, clipped top-right & bottom-left corners, border,
+// and optional crisp corner ticks (no bar fingernail).
+void obs_card(obs_canvas_t *c, int x, int y, int w, int h, uint16_t fill, uint16_t border, uint16_t corner_accent);
 // Chamfered octagonal aperture with bright Field Green corner L-accents and datum ticks.
 void obs_aperture(obs_canvas_t *c, int x, int y, int w, int h, uint16_t border, uint16_t corner);
 // Chamfered top-right/top-left status badge pill with status dot + 1x micro label.
@@ -84,5 +85,5 @@ int obs_micro(obs_canvas_t *c, int x, int y, const char *s, uint16_t color, obs_
 
 // ---- Observatory thermal / waterfall color ramp ----
 // Returns native RGB565 for t in [0, 255]:
-// Void Ink -> deep emerald -> Field Green -> Calibration Yellow -> Signal Pink -> Paper Phosphor.
+// Abyssal Plasma RF ramp: True Black -> Cobalt -> Electric Cyan -> Solar Amber -> Coral-Red -> White-Hot.
 uint16_t obs_thermal_color(int t);

@@ -85,18 +85,20 @@ static void draw_header_cb(obs_canvas_t *c, void *vctx)
     const int w = l->header.w, hh = l->header.h;
 
     obs_fill(c, 0, 0, w, hh, OBS_PANEL_DARK);
-    // Bottom structural rail + left focal accent bar
-    obs_hline(c, 0, w - 1, hh - 1, OBS_DIM_GREEN);
-    obs_fill(c, 6, hh - 2, 34, 2, h->accent_color ? h->accent_color : OBS_GREEN);
+    // Clean hairline structural bottom rail
+    obs_hline(c, 0, w - 1, hh - 1, OBS_BORDER);
+    const uint16_t ac = h->accent_color ? h->accent_color : OBS_GREEN;
+    obs_hline(c, 0, 10, hh - 1, ac);
+    obs_hline(c, w - 11, w - 1, hh - 1, ac);
 
     // Mode sigil (top-left)
     obs_sigil(c, 6, 3, h->sigil);
 
-    // Right status pill
+    // Right diamond-rectangle status tag
     int pill_w = 0;
     if (h->badge && h->badge[0]) {
-        const int bw = (int)strlen(h->badge) * 6 + 16;
-        pill_w = bw < 42 ? 42 : bw;
+        const int bw = (int)strlen(h->badge) * 6 + 18;
+        pill_w = bw < 44 ? 44 : bw;
         obs_pill(c, w - 4 - pill_w, 2, pill_w, 13, h->badge, h->badge_tone);
     }
 
@@ -216,18 +218,17 @@ static void draw_deck_cb(obs_canvas_t *c, void *vctx)
         }
 
         const uint16_t fill = active ? OBS_SEL_GLOW : OBS_PANEL_DARK;
-        const uint16_t border = active ? OBS_YELLOW
+        const uint16_t border = active ? OBS_GREEN
                               : is_menu ? OBS_DIM_GREEN
-                              : nav ? OBS_DIM_GREEN : OBS_BORDER;
-        const uint16_t accent = active ? OBS_YELLOW
-                              : is_menu ? OBS_GREEN
-                              : nav ? OBS_GREEN : 0;
+                              : OBS_BORDER;
+        const uint16_t corner = active ? OBS_GREEN
+                              : is_menu ? OBS_GREEN : 0;
 
-        obs_card(c, bx, by, bw, bh, fill, border, accent);
+        obs_card(c, bx, by, bw, bh, fill, border, corner);
 
-        // Active indicator dot on lit option buttons
+        // Active diamond indicator on lit toggle buttons
         if (active) {
-            obs_fill(c, bx + 4, by + 5, 3, 3, OBS_YELLOW);
+            obs_diamond_fill(c, bx + 7, by + 7, 2, OBS_GREEN);
         }
 
         const uint16_t fg = active ? OBS_YELLOW : (is_menu ? OBS_GREEN : OBS_PAPER);

@@ -96,13 +96,13 @@ static void choose_lo(void)
     f.lo = pick;
 }
 
-// Observatory thermal progression: dim green -> Field Green -> Yellow -> Pink -> Paper.
+// Active theme's thermal progression for Find readout, meter, and history.
 static uint16_t heat(int v)
 {
-    if (v <= 0) return OBS_DIM_GREEN;
+    if (v <= 0) return OBS_SLATE;
     if (v > F_DB10_FULL) v = F_DB10_FULL;
-    // Map 0..50 dB into 70..255 of obs_thermal_color so even weak signals are clearly visible.
-    return obs_thermal_color(70 + v * 185 / F_DB10_FULL);
+    const int lo = obs_theme()->find_ramp_min;
+    return obs_thermal_color(lo + v * (255 - lo) / F_DB10_FULL);
 }
 
 static void draw_header(void)
