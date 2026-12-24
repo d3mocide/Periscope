@@ -10,3 +10,5 @@
 esp_err_t sdcard_mount(void);
 // Writes a test file, reads it back and compares. Takes the bus lock.
 esp_err_t sdcard_selftest(void);
+// Card size in MiB (0 if not mounted).
+uint32_t sdcard_size_mb(void);

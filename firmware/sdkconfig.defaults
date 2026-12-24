@@ -29,3 +29,25 @@ CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
 CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n
 CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# Wi-Fi driver buffers at their minimum (heap budget, WORKLOG 2026-12-25).
+# The driver only powers and tunes the receiver: mode NULL, no association,
+# no data frames, so it needs no RX/TX queues, aggregation or NVS storage.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=2
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=2
+CONFIG_ESP_WIFI_RX_MGMT_BUF_NUM_DEF=2
+CONFIG_ESP_WIFI_MGMT_SBUF_NUM=6
+CONFIG_ESP_WIFI_AMPDU_TX_ENABLED=n
+CONFIG_ESP_WIFI_AMPDU_RX_ENABLED=n
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+
+# Task list with stack headroom for the `tasks` console command (heap budget).
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+
+# Ring buffer API (USB console driver) in flash; its ISR functions stay in
+# IRAM. Frees ~4 KB below bank 1. Nothing calls it with the cache disabled.
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
+
+# Main task (scanner) had 584 B of stack left after every mode (`tasks`,
+# 2026-12-25): give it 1 KB more. The heap has room since the Wi-Fi cut.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=4608

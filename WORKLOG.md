@@ -4,6 +4,93 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-25 — Boot self-test screen; internal RAM 16.8 → 66 KB free
+
+**Boot screen** (`boot.c`, replaces the P0 test pattern):
+- Layout: title and version, one row per check with a detail and
+  OK/FAIL/NONE/SKIP, a progress bar, and a bottom line that ends
+  "READY  RAM x KB FREE  t S". Boot takes about 1.5 s plus a 1.2 s hold.
+- Checks:
+
+  | Check | What it does |
+  |---|---|
+  | DISPLAY | panel up |
+  | PSRAM | size, 64 KB write/read pattern |
+  | SETTINGS | first boot or loaded |
+  | TOUCH | controller, calibration state |
+  | SD CARD | size |
+  | SD R/W | write and read back |
+  | SPEAKER | chirp |
+  | RGB LED | R/G/B |
+  | I2C | device scan |
+  | RADIO | init, tune 2437 |
+  | CAPTURE | one 20 MS/s snapshot through the DSP: floor and gain |
+  | CONSOLE | USB serial up |
+
+- Each row logs its internal-heap cost (`boot:` lines). That is how the
+  budget below was measured.
+- Not seen yet: the look on the panel (Will).
+
+**Where internal RAM went** (free 129 KB at app start):
+
+| Step | Cost |
+|---|---|
+| Display | 10.9 KB |
+| **Radio (Wi-Fi driver init)** | **73.7 KB** |
+| DSP | 12.6 KB |
+| Console | 11.8 KB |
+| Rest | ~3.5 KB |
+
+That left 16.8 KB free (largest block 15 KB).
+
+**Fix 1: Wi-Fi driver buffers to their minimum** (sdkconfig.defaults):
+- Static RX 16→2, static TX 16→2, RX management buffers 5→2, management
+  short buffers 32→6. AMPDU TX/RX off, Wi-Fi NVS off.
+- The driver only powers and tunes the receiver: mode NULL, no association,
+  no data frames.
+- Lead from Oscilla's notes (IDF forces 16 static TX buffers with
+  SPIRAM_TRY_ALLOCATE_WIFI_LWIP). Measured here, not taken as authority.
+- **Radio step: 73.7 → 24.9 KB.**
+- Unchanged afterwards, A/B against the earlier runs:
+  - capture check floor 75–80 dB, gain 76–81;
+  - live 44–47 fps;
+  - 5G pan 5.9 and 2.4W pan 8.1 sweeps/s;
+  - Find 66 fps (AP +10 to +12 dB, quiet +5 dB);
+  - stitched floors 2.4 5.9 dB and 5G 6.1 dB spread;
+  - dsptest floors equal.
+
+**Fix 2: statics, the tighter limit:**
+- `_bss_end` was 0x4081fd48, only 0.7 KB under bank 1; enabling the
+  FreeRTOS trace facility tripped the linker assert.
+- Changes:
+  - Spectrum buffers duplicated in scanner, Find and the boot check became
+    one heap buffer (`dsp_work_db`).
+  - The scanner's column, hold, valid and palette arrays and Find's history
+    row moved to the heap.
+  - `dsptest` buffers and the `tasks` list are taken from the heap only
+    while those commands run.
+  - Ring-buffer API in flash (`RINGBUF_PLACE_FUNCTIONS_INTO_FLASH`; its ISR
+    functions stay in IRAM).
+- `_bss_end` 0x4081e3a8: **7.1 KB headroom**, with the trace facility on.
+
+**Fix 3: stacks from measurement** (new `tasks` command, after every mode
+and the heaviest console commands):
+- main had **584 B** left of 3584, now 4608 (1608 B left).
+- console used 2.3 KB of 6144, now 4608 (2016 B left after tcap, dsptest
+  and pandump).
+- Unchanged: wifi 4.7 KB left, esp_timer 3.7 KB, sys_evt 2.4 KB, Tmr Svc
+  1.8 KB, IDLE 1.3 KB. esp_timer stays as it is: the 5-minute heapmon
+  printf runs there and wasn't caught in the window.
+
+**Result:**
+- Internal free after boot: **66.3 KB**, against 16.8 KB before; largest
+  block 31.7 KB.
+- No growth after cycling every mode.
+- The lowest-ever mark, 33–34 KB, is set once during the radio's boot
+  calibration and never again at run time.
+
+---
+
 ## 2026-12-25 — Main menu, settings and about screens
 
 **Why:** Will asked for a main menu. Before this, the device booted straight

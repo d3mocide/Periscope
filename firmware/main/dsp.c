@@ -19,6 +19,7 @@ static uint8_t *s_log2frac;         // log2(1 + m/256) * 256
 static uint16_t *s_rev;
 static int32_t *s_re, *s_im;
 static uint64_t *s_acc;
+static int16_t *s_work;              // shared spectrum output (dsp_work_db)
 static uint8_t s_gmin, s_gmax;      // AGC gain index range of the last spectrum's samples
 
 void dsp_last_gain(uint8_t *mn, uint8_t *mx)
@@ -35,10 +36,11 @@ static void *alloc(size_t n)
 
 esp_err_t dsp_init(void)
 {
+    if (s_re) return ESP_OK;   // already set up (boot self-test, then the scanner)
     s_re = alloc(DSP_N * 4); s_im = alloc(DSP_N * 4); s_acc = alloc(DSP_N * 8);
     s_cos = alloc(DSP_N); s_sin = alloc(DSP_N); s_win = alloc(DSP_N * 2);
-    s_rev = alloc(DSP_N * 2); s_tmp = alloc(DSP_N * 2); s_log2frac = alloc(256);
-    if (!s_re || !s_im || !s_acc || !s_cos || !s_sin || !s_win || !s_rev || !s_tmp || !s_log2frac) {
+    s_rev = alloc(DSP_N * 2); s_tmp = alloc(DSP_N * 2); s_log2frac = alloc(256); s_work = alloc(DSP_N * 2);
+    if (!s_re || !s_im || !s_acc || !s_cos || !s_sin || !s_win || !s_rev || !s_tmp || !s_log2frac || !s_work) {
         return ESP_ERR_NO_MEM;
     }
     for (int k = 0; k < DSP_N / 2; k++) {
@@ -59,6 +61,11 @@ esp_err_t dsp_init(void)
              esp_ptr_external_ram(s_win) ? "PSRAM" : "internal",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     return ESP_OK;
+}
+
+int16_t *dsp_work_db(void)
+{
+    return s_work;
 }
 
 static inline int32_t sx10(uint32_t v)

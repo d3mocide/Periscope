@@ -86,13 +86,14 @@ typedef struct {
 
 static scan_state_t st = { .mode = MODE_LIVE, .mhz = 2437, .rate = 2, .step = 1, .avg = 1, .band = 0, .pavg = 2 };
 
-static int16_t s_db[DSP_N];
-static int16_t s_col[DISPLAY_W];            // per-column value, dB*10
-static int16_t s_hold[DISPLAY_W];           // peak hold, dB*10
-static bool s_valid[DISPLAY_W];             // column has data this frame
+// Heap, not statics (bank-1 limit): set up in scanner_run.
+static int16_t *s_db;                       // spectrum, DSP_N (dsp_work_db)
+static int16_t *s_col;                      // per-column value, dB*10, DISPLAY_W
+static int16_t *s_hold;                     // peak hold, dB*10, DISPLAY_W
+static bool *s_valid;                       // column has data this frame, DISPLAY_W
 static int16_t s_floor = 0;                 // smoothed floor, dB*10
 static bool s_floor_init;
-static uint16_t s_pal[256];                 // waterfall palette, big-endian RGB565
+static uint16_t *s_pal;                     // waterfall palette, 256 big-endian RGB565 (heap)
 static uint16_t *s_line;                    // one waterfall row, big-endian (DMA-safe copy is made)
 static int16_t *s_sort;                     // pan: scratch for the floor median
 static uint32_t s_retunes;                  // retunes since boot (each may emit, D-6)
@@ -763,7 +764,12 @@ void scanner_run(touch_cal_t *cal)
     s_plan_c1 = heap_caps_calloc(PAN_MAX_LO, sizeof s_plan_c1[0], MALLOC_CAP_SPIRAM);
     s_plan_idle = heap_caps_calloc(PAN_MAX_LO, 1, MALLOC_CAP_SPIRAM);
     s_sort = heap_caps_malloc(DISPLAY_W * sizeof s_sort[0], MALLOC_CAP_DEFAULT);
-    if (!s_line || !s_plan || !s_plan_lo || !s_plan_c0 || !s_plan_c1 || !s_plan_idle || !s_sort) {
+    s_db = dsp_work_db();
+    s_col = heap_caps_calloc(DISPLAY_W, sizeof s_col[0], MALLOC_CAP_INTERNAL);
+    s_hold = heap_caps_calloc(DISPLAY_W, sizeof s_hold[0], MALLOC_CAP_INTERNAL);
+    s_valid = heap_caps_calloc(DISPLAY_W, sizeof s_valid[0], MALLOC_CAP_INTERNAL);
+    s_pal = heap_caps_calloc(256, sizeof s_pal[0], MALLOC_CAP_INTERNAL);
+    if (!s_db || !s_col || !s_hold || !s_valid || !s_pal || !s_line || !s_plan || !s_plan_lo || !s_plan_c0 || !s_plan_c1 || !s_plan_idle || !s_sort) {
         ESP_LOGE(TAG, "scanner: no memory");
         return;
     }

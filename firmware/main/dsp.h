@@ -13,6 +13,9 @@
 #define DSP_SKIP   1024    // samples dropped while the DC blocker settles
 
 esp_err_t dsp_init(void);
+// One DSP_N spectrum buffer on the heap for the main task (scanner, Find,
+// boot check take turns; statics must stay below bank 1). NULL before init.
+int16_t *dsp_work_db(void);
 // Samples needed for `blocks` averaged FFTs.
 static inline uint32_t dsp_samples_for(int blocks) { return DSP_SKIP + (uint32_t)blocks * DSP_N; }
 // Spectrum in tenths of a dB (arbitrary reference), FFT-shifted: out[0] is

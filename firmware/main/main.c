@@ -1,16 +1,20 @@
-// Periscope P0: board bring-up. Display, polled touch and SD on one SPI
-// bus behind one lock. No radio is started in this image.
+// Periscope: boot self-test (display, PSRAM, touch, SD, extras, radio,
+// capture, console) on the boot screen, then the scanner. Display, polled
+// touch and SD share one SPI bus behind one lock.
 #include <stdio.h>
 
 #include "board_pins.h"
+#include "boot.h"
 #include "bus_lock.h"
 #include "capture.h"
 #include "console.h"
 #include "display.h"
+#include "dsp.h"
 #include "orient.h"
 #include "extras.h"
 #include "scanner.h"
 #include "sdcard.h"
+#include "settings.h"
 #include "touch.h"
 #include "touch_cal.h"
 
@@ -18,6 +22,7 @@
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
@@ -54,50 +59,7 @@ static esp_err_t spi_bus_up(void)
     return spi_bus_initialize(PIN_SPI_HOST, &bus, SPI_DMA_CH_AUTO);
 }
 
-static void status_line(int row, const char *label, esp_err_t err)
-{
-    char buf[40];
-    snprintf(buf, sizeof buf, "%-6s %s", label, err == ESP_OK ? "OK" : esp_err_to_name(err));
-    display_text(8, 60 + row * 18, buf, err == ESP_OK ? COLOR_GREEN : COLOR_RED, COLOR_BLACK, 2);
-}
-
-// Orientation and colour check: R/G/B bars and a corner mark top-left.
-static void test_pattern(void)
-{
-    display_text(2, 2, "TL", COLOR_WHITE, COLOR_BLACK, 1);
-    display_text(8, 16, "PERISCOPE", COLOR_YELLOW, COLOR_BLACK, 3);
-    display_fill(8, 134, 40, 38, COLOR_RED);
-    display_fill(56, 134, 40, 38, COLOR_GREEN);
-    display_fill(104, 134, 40, 38, COLOR_BLUE);
-    display_text(22, 176, "R", COLOR_WHITE, COLOR_BLACK, 2);
-    display_text(70, 176, "G", COLOR_WHITE, COLOR_BLACK, 2);
-    display_text(118, 176, "B", COLOR_WHITE, COLOR_BLACK, 2);
-}
-
 #define LED_LEVEL 40   // WS2812 is very bright; 40/255 is plenty
-
-static uint8_t s_i2c_found[8];
-static int s_i2c_n;
-
-static void show_i2c(const uint8_t *found, int n)
-{
-    char buf[40];
-    if (found != s_i2c_found) {
-        s_i2c_n = n;
-        for (int i = 0; i < n && i < 8; i++) s_i2c_found[i] = found[i];
-    }
-    if (n < 0) {
-        snprintf(buf, sizeof buf, "I2C    ERROR");
-    } else if (n == 0) {
-        snprintf(buf, sizeof buf, "I2C    NONE");
-    } else {
-        int len = snprintf(buf, sizeof buf, "I2C   ");
-        for (int i = 0; i < n && i < 3; i++) len += snprintf(buf + len, sizeof buf - len, " %02X", found[i]);
-        if (n > 3) snprintf(buf + len, sizeof buf - len, " +%d", n - 3);
-    }
-    display_text(8, 114, buf, n > 0 ? COLOR_GREEN : COLOR_GREY, COLOR_BLACK, 2);
-}
-
 
 static void nvs_up(void)
 {
@@ -109,12 +71,53 @@ static void nvs_up(void)
     ESP_ERROR_CHECK(err);
 }
 
+// One quick check of the capture path: a 20 MS/s snapshot through the DSP.
+static esp_err_t capture_check(char *detail, size_t n)
+{
+    if (dsp_init() != ESP_OK) return ESP_ERR_NO_MEM;
+    int16_t *const db = dsp_work_db();
+    const uint32_t count = dsp_samples_for(4);
+    const uint32_t *words;
+    cap_info_t info;
+    capture_lock();
+    esp_err_t err = capture_snapshot_fast(2, count, &words, &info);
+    const int blocks = err == ESP_OK ? dsp_spectrum(words, count, db) : 0;
+    capture_unlock();
+    if (err != ESP_OK) return err;
+    if (!blocks) return ESP_FAIL;
+    uint8_t gmn, gmx;
+    dsp_last_gain(&gmn, &gmx);
+    snprintf(detail, n, "FLOOR %d G%u", dsp_noise_floor(db) / 10, gmn);
+    return ESP_OK;
+}
+
+static esp_err_t psram_check(char *detail, size_t n)
+{
+    const size_t total = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+    if (!total) return ESP_ERR_NOT_FOUND;
+    // write and read back a pattern through 64 KB
+    const size_t words = 16384;
+    uint32_t *p = heap_caps_malloc(words * 4, MALLOC_CAP_SPIRAM);
+    if (!p) return ESP_ERR_NO_MEM;
+    for (size_t i = 0; i < words; i++) p[i] = (uint32_t)i * 2654435761u;
+    size_t bad = 0;
+    for (size_t i = 0; i < words; i++) bad += p[i] != (uint32_t)i * 2654435761u;
+    heap_caps_free(p);
+    if (bad) return ESP_ERR_INVALID_CRC;
+    snprintf(detail, n, "%u KB", (unsigned)(total / 1024));
+    return ESP_OK;
+}
+
+#define BOOT_STEPS 12
+
 void app_main(void)
 {
     log_section_ends();
-    ESP_LOGI(TAG, "heap: internal free %u, psram free %u",
+    ESP_LOGI(TAG, "heap at start: internal free %u, psram free %u",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    const int64_t t_start = esp_timer_get_time();
+    char d[24];
 
     nvs_up();
     ESP_ERROR_CHECK(bus_lock_init());
@@ -130,76 +133,110 @@ void app_main(void)
     ESP_LOGI(TAG, "BOOT button at start: %s", boot_held ? "held" : "released");
 
     esp_err_t disp_err = display_init();
-    if (disp_err != ESP_OK) {
-        ESP_LOGE(TAG, "display init failed: %s", esp_err_to_name(disp_err));
-    }
+    if (disp_err != ESP_OK) ESP_LOGE(TAG, "display init failed: %s", esp_err_to_name(disp_err));
     orient_init();
-    test_pattern();
+    boot_begin(BOOT_STEPS);
+    boot_message("HOLD BOOT AT RESET TO RECALIBRATE TOUCH", COLOR_GREY);
+    boot_step("DISPLAY");
+    boot_done_err(disp_err, "ST7789 240X320");
 
+    boot_step("PSRAM");
+    esp_err_t err = psram_check(d, sizeof d);
+    boot_done_err(err, d);
+
+    boot_step("SETTINGS");
+    boot_done(BOOT_OK, settings_get(SET_LAST_MODE, 0xff) == 0xff ? "FIRST BOOT" : "NVS LOADED");
+
+    boot_step("TOUCH");
     esp_err_t touch_err = touch_init();
-    status_line(0, "TOUCH", touch_err);
+    touch_cal_t cal;
+    const bool have_cal = touch_err == ESP_OK && touch_cal_load(&cal) == ESP_OK;
+    boot_done_err(touch_err, boot_held ? "RECALIBRATE" : have_cal ? "CALIBRATED" : "NEEDS CAL");
 
+    boot_step("SD CARD");
     esp_err_t sd_err = sdcard_mount();
-    status_line(1, "SD", sd_err);
-    esp_err_t sdt_err = sd_err == ESP_OK ? sdcard_selftest() : sd_err;
-    status_line(2, "SD R/W", sdt_err);
-    // Extras: speaker chirp, RGB LED colour check, I2C scan on CN1.
+    if (sd_err == ESP_OK) snprintf(d, sizeof d, "%lu MB", (unsigned long)sdcard_size_mb());
+    if (sd_err == ESP_OK) boot_done(BOOT_OK, d);
+    else boot_done(BOOT_NONE, "NO CARD");
+
+    boot_step("SD R/W");
+    if (sd_err == ESP_OK) boot_done_err(sdcard_selftest(), "WRITE+READ");
+    else boot_done(BOOT_SKIP, NULL);
+
+    boot_step("SPEAKER");
     esp_err_t spk_err = speaker_init();
     if (spk_err == ESP_OK) {
         speaker_beep(880, 80);
         speaker_beep(1320, 80);
     }
+    boot_done_err(spk_err, "CHIRP");
+
+    boot_step("RGB LED");
     esp_err_t led_err = rgb_led_init();
     if (led_err == ESP_OK) {
         const uint8_t seq[3][3] = { { LED_LEVEL, 0, 0 }, { 0, LED_LEVEL, 0 }, { 0, 0, LED_LEVEL } };
         for (int i = 0; i < 3; i++) {
             rgb_led_set(seq[i][0], seq[i][1], seq[i][2]);
-            vTaskDelay(pdMS_TO_TICKS(300));
+            vTaskDelay(pdMS_TO_TICKS(150));
         }
         rgb_led_set(0, 0, 0);
     }
-    uint8_t i2c_found[8];
-    int i2c_n = i2c_scan(i2c_found, 8);
-    show_i2c(i2c_found, i2c_n);
-    ESP_LOGI(TAG, "extras: speaker=%s led=%s i2c_devices=%d",
-             esp_err_to_name(spk_err), esp_err_to_name(led_err), i2c_n);
+    boot_done_err(led_err, "R G B");
 
-    // P1: radio up for capture (boot calibration happens here, D-3), then host console.
+    boot_step("I2C");
+    uint8_t i2c_found[8];
+    const int i2c_n = i2c_scan(i2c_found, 8);
+    if (i2c_n < 0) {
+        boot_done(BOOT_FAIL, "BUS ERROR");
+    } else if (i2c_n == 0) {
+        boot_done(BOOT_NONE, "NO DEVICES");
+    } else {
+        int len = snprintf(d, sizeof d, "%d:", i2c_n);
+        for (int i = 0; i < i2c_n && i < 3; i++) len += snprintf(d + len, sizeof d - len, " %02X", i2c_found[i]);
+        boot_done(BOOT_OK, d);
+    }
+
+    // P1: radio up for capture (boot calibration happens here, D-3).
+    boot_step("RADIO");
     esp_err_t radio_err = capture_radio_init();
     if (radio_err == ESP_OK) radio_err = capture_tune(2437);
-    display_text(8, 200, radio_err == ESP_OK ? "RADIO  OK" : "RADIO  ERR",
-                 radio_err == ESP_OK ? COLOR_GREEN : COLOR_RED, COLOR_BLACK, 2);
+    boot_done_err(radio_err, "RX 2437 MHZ");
+
+    boot_step("CAPTURE");
+    if (radio_err == ESP_OK) boot_done_err(capture_check(d, sizeof d), d);
+    else boot_done(BOOT_SKIP, NULL);
+
+    boot_step("CONSOLE");
     esp_err_t con_err = console_start();
+    boot_done_err(con_err, "USB SERIAL");
+
     ESP_LOGI(TAG, "radio=%s console=%s, heap: internal free %u (largest %u), psram free %u",
              esp_err_to_name(radio_err), esp_err_to_name(con_err),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
-    ESP_LOGI(TAG, "P0 result: display=%s touch=%s sd_mount=%s sd_rw=%s",
-             esp_err_to_name(disp_err), esp_err_to_name(touch_err),
-             esp_err_to_name(sd_err), esp_err_to_name(sdt_err));
-
     // Touch calibration: stored in NVS; hold BOOT through reset to redo it.
-    touch_cal_t cal;
-    if (touch_err == ESP_OK && (boot_held || touch_cal_load(&cal) != ESP_OK)) {
-        vTaskDelay(pdMS_TO_TICKS(1500));   // leave the status screen up a moment
+    if (touch_err == ESP_OK && (boot_held || !have_cal)) {
+        boot_message("TOUCH CALIBRATION NEXT", COLOR_YELLOW);
+        vTaskDelay(pdMS_TO_TICKS(1200));
         ESP_ERROR_CHECK(touch_cal_run(&cal));
-        esp_err_t err = touch_cal_save(&cal);
-        ESP_LOGI(TAG, "touch calibration saved: %s", esp_err_to_name(err));
-        test_pattern();
-        status_line(0, "TOUCH", touch_err);
-        status_line(1, "SD", sd_err);
-        status_line(2, "SD R/W", sdt_err);
-        show_i2c(s_i2c_found, s_i2c_n);
-    } else if (touch_err == ESP_OK) {
-        ESP_LOGI(TAG, "touch calibration loaded from NVS");
+        esp_err_t cerr = touch_cal_save(&cal);
+        ESP_LOGI(TAG, "touch calibration saved: %s", esp_err_to_name(cerr));
+        boot_redraw();
     }
     // Portrait: settle once which panel variant is upright (USB at the bottom).
-    if (touch_err == ESP_OK) orient_check(&cal, 20000);
+    if (touch_err == ESP_OK) {
+        orient_check(&cal, 20000);   // draws its box only while the variant is unknown
+        boot_redraw();
+    }
 
-    // P2: live spectrum and waterfall. BOOT pauses; the host console still works.
-    vTaskDelay(pdMS_TO_TICKS(1500));   // leave the status screen up a moment
+    char msg[96];
+    snprintf(msg, sizeof msg, "READY  RAM %u.%u KB FREE  %lld.%lld S",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) % 1024 * 10 / 1024),
+             (esp_timer_get_time() - t_start) / 1000000, (esp_timer_get_time() - t_start) / 100000 % 10);
+    boot_message(msg, COLOR_GREEN);
+    vTaskDelay(pdMS_TO_TICKS(1200));   // leave the results up a moment
     scanner_run(touch_err == ESP_OK ? &cal : NULL);
-
 }

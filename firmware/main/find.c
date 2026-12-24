@@ -10,6 +10,7 @@
 #include "extras.h"
 #include "settings.h"
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 
@@ -237,7 +238,7 @@ static void audio_led(int64_t now)
 void find_frame(void)
 {
     const uint32_t count = dsp_samples_for(F_BLOCKS);
-    static int16_t db[DSP_N];
+    int16_t *const db = dsp_work_db();
     const uint32_t *words;
     cap_info_t info;
     capture_lock();
@@ -283,9 +284,12 @@ void find_frame(void)
     snprintf(line, sizeof line, "%+5.1f DB", f.disp / 10.0);
     display_text((DISPLAY_W - 8 * 24) / 2, BIG_Y, line, heat(f.disp), COLOR_BLACK, 4);
     display_render(0, BAR_Y, DISPLAY_W, BAR_H, bar_row, NULL);
-    static uint16_t hist[DISPLAY_W];
-    bar_row(0, hist, NULL);
-    display_scroll_push(hist);
+    static uint16_t *hist;
+    if (!hist) hist = heap_caps_malloc(DISPLAY_W * sizeof hist[0], MALLOC_CAP_INTERNAL);
+    if (hist) {
+        bar_row(0, hist, NULL);
+        display_scroll_push(hist);
+    }
     const int64_t now = esp_timer_get_time();
     audio_led(now);
 

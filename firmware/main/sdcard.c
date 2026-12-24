@@ -74,3 +74,9 @@ esp_err_t sdcard_selftest(void)
     ESP_LOGI(TAG, "wrote and read back %s: %s", path, got);
     return ESP_OK;
 }
+
+uint32_t sdcard_size_mb(void)
+{
+    if (!s_card) return 0;
+    return (uint32_t)((uint64_t)s_card->csd.capacity * s_card->csd.sector_size / (1024 * 1024));
+}

@@ -168,7 +168,13 @@ static void cmd(char *line)
         // bench A/B: fast FFT vs the P2 reference on the same capture
         // dsptest <div> <blocks>
         const uint32_t div = strtoul(argv[1], NULL, 0), count = dsp_samples_for(atoi(argv[2]));
-        static int16_t a[DSP_N], b[DSP_N];
+        // bench only: buffers from the heap while the command runs
+        int16_t *a = heap_caps_malloc(DSP_N * 2, MALLOC_CAP_DEFAULT), *b = heap_caps_malloc(DSP_N * 2, MALLOC_CAP_DEFAULT);
+        if (!a || !b) {
+            free(a); free(b);
+            printf("@ERR dsptest no memory\n");
+            return;
+        }
         const uint32_t *words;
         cap_info_t info;
         capture_lock();
@@ -189,6 +195,7 @@ static void cmd(char *line)
         capture_unlock();
         if (err != ESP_OK) {
             printf("@ERR dsptest %s\n", esp_err_to_name(err));
+            free(a); free(b);
             return;
         }
         int maxd = 0, sum = 0, maxk = 0, amax = -32768;
@@ -201,17 +208,29 @@ static void cmd(char *line)
         printf("@OK dsptest ref_us=%lld fast_us=%lld maxdiff_db10=%d at_bin=%d (ref %d fast %d) meandiff_db10=%d.%02d ref_peak_db10=%d floor_ref=%d floor_fast=%d\n",
                t1 - t0, t2 - t1, maxd, maxk, a[maxk], b[maxk], sum / DSP_N, (sum < 0 ? -sum : sum) * 100 / DSP_N % 100,
                amax, dsp_noise_floor(a), dsp_noise_floor(b));
+        free(a); free(b);
     } else if (!strcmp(argv[0], "pandump")) {
         scanner_dump();
     } else if (!strcmp(argv[0], "holdclr")) {
         scanner_hold_reset();
         printf("@OK holdclr\n");
+    } else if (!strcmp(argv[0], "tasks")) {
+        // stack headroom per task (bytes never used since the task started)
+        TaskStatus_t *ts = malloc(16 * sizeof *ts);
+        if (!ts) { printf("@ERR tasks no memory\n"); return; }
+        const UBaseType_t n = uxTaskGetSystemState(ts, 16, NULL);
+        for (UBaseType_t i = 0; i < n; i++) {
+            printf("@INFO task %-12s prio %2u free_stack_min %5u B\n", ts[i].pcTaskName, (unsigned)ts[i].uxCurrentPriority,
+                   (unsigned)ts[i].usStackHighWaterMark * (unsigned)sizeof(StackType_t));
+        }
+        free(ts);
+        printf("@OK tasks %u\n", (unsigned)n);
     } else if (!strcmp(argv[0], "heap")) {
         heap_line("@OK heap");
     } else if (!strcmp(argv[0], "ping")) {
         printf("@OK pong mhz=%lu\n", (unsigned long)capture_tuned_mhz());
     } else {
-        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | find <khz> | tap <x> <y> | tcap <mhz> <div> <n> [us] | heap | ping\n");
+        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | pan <band> <avg> | find <khz> | tap <x> <y> | tcap <mhz> <div> <n> [us] | heap | tasks | ping\n");
     }
     fflush(stdout);
 }
@@ -265,6 +284,6 @@ esp_err_t console_start(void)
     const esp_timer_create_args_t targs = { .callback = heap_tick, .name = "heapmon" };
     if (esp_timer_create(&targs, &heap_timer) == ESP_OK) esp_timer_start_periodic(heap_timer, 300 * 1000000LL);
 
-    BaseType_t ok = xTaskCreate(console_task, "console", 6144, NULL, 3, NULL);
+    BaseType_t ok = xTaskCreate(console_task, "console", 4608, NULL, 3, NULL);
     return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }
