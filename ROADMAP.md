@@ -1,0 +1,67 @@
+# Roadmap
+
+Each phase has an exit gate. A phase is done only when its gate is shown, on
+hardware where the gate says so.
+
+## P0 — Board bring-up
+
+- [ ] Identify the exact board revision; photograph its markings.
+- [ ] Back up the factory flash (`esptool --chip esp32c5 read-flash 0 ALL`)
+  before the first write.
+- [ ] A minimal ESP-IDF v5.5.6 app with the display, polled touch, SD and the
+  backlight working, all on one SPI lock.
+- [ ] Verify every pin in `docs/hardware/nm-cyd-c5.md` and tag each one
+  bench-verified.
+
+**Gate:** text on the display, touch coordinates logged, a file written to SD
+and read back, and the pin table updated with bench tags.
+
+## P1 — Capture spike
+
+- [ ] Link-time reservation of bank 1, plus the static-section assert.
+- [ ] Radio bring-up and tuning (spec §7), and one snapshot through `adctrig`
+  (spec §6). Sentinel fill to detect a short capture.
+- [ ] Resolve spec open questions 1 and 2 on the bench.
+- [ ] Per-frequency DC calibration (spec §10) checked on our PHY library.
+- [ ] A check script that bans the transmit functions (spec §12) and fails
+  the build if one appears.
+
+**Gate:** a known signal at a known frequency shows up in a host plot of a
+captured snapshot. Candidates: a Wi-Fi AP's channel; an 802.15.4 emitter on a
+set channel (2405 + 5·(k − 11) MHz); a BLE advertiser on 2402/2426/2480 MHz.
+DC spike reduced after calibration. Statics below `0x40820000`.
+
+## P2 — Spectrum and waterfall on the device
+
+- [ ] On-device FFT (256–1024 bins, windowed, averaged), DC handling, and an
+  in-band noise-floor estimate.
+- [ ] A spectrum line and a waterfall on the ST7789, using hardware vertical
+  scroll if the panel supports it.
+- [ ] Touch to set the frequency, span and rate. Manual or AGC gain.
+
+**Gate:** live spectrum and waterfall at at least 10 frames/s on a known
+signal, with the frame rate measured, not estimated.
+
+## P3 — Panorama
+
+- [ ] Step the LO across 2.4 GHz and 5 GHz and stitch the steps, skipping
+  ranges the chip can't receive.
+
+**Gate:** a full-band 2.4 GHz sweep rate measured on hardware, with known
+emitters in the right places.
+
+## P4 — Find
+
+- [ ] Hot/cold power readout on one frequency, with an audio tone on the
+  speaker.
+- [ ] Optional GPS (P5 connector) heatmap, kept on the SD card only.
+
+## P5 — What's that signal?
+
+- [ ] Classify emitters that aren't Wi-Fi or BLE by their shape: analog video
+  carriers, frequency-hopping remote links, microwave ovens, CW/FM carriers.
+
+## Later
+
+- PARLIO gap-free path (D-4).
+- CYD + C5 backpack (D-1).

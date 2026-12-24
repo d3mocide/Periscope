@@ -1,0 +1,12 @@
+build/
+build-*/
+sdkconfig
+sdkconfig.old
+managed_components/
+*.pyc
+__pycache__/
+.DS_Store
+# Field captures never go in git
+captures/
+*.sigmf-data
+*.iq

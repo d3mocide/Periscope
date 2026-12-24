@@ -1,0 +1,29 @@
+Periscope
+Copyright (c) 2026 d3FRAG Networks
+Licensed under the MIT License. See LICENSE.
+
+================================================================================
+Prior work this project learned from (no code copied)
+================================================================================
+
+The C5 receive-capture mechanism was discovered and published by others.
+Periscope reimplements it from a facts-only description
+(docs/c5-capture-mechanism.md) under the process in docs/CLEAN-ROOM.md. No
+source code, comments, prose or file structure from the projects below is
+copied into Periscope. They keep their own licences and copyrights.
+
+--------------------------------------------------------------------------------
+ESPARGOS ESP-SDR — https://github.com/ESPARGOS/esp-sdr
+--------------------------------------------------------------------------------
+License: GPL-3.0-or-later
+Discovered and documented the RF "dump" capture path on the ESP32 family. Its
+README says the mechanism itself is not covered by copyright and may be
+implemented independently under any licence. Used as a source of facts only.
+
+--------------------------------------------------------------------------------
+ESPsoup firmware — https://github.com/pit711/espsoup-firmware
+--------------------------------------------------------------------------------
+License: GPL-3.0
+A C5-focused fork of ESP-SDR. Its documentation (docs/espsoup-c5.md) reports
+register behaviour and measurements on the ESP32-C5 that the spec cites. Used
+as a source of facts only.
