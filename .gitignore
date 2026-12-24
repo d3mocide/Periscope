@@ -12,3 +12,5 @@ captures/
 *.iq
 # Built by CI for the web flasher
 web/*.bin
+# Spec keeper's 2.8" revisions guide stays local (not published)
+docs/hardware/cyd28-variants.md
