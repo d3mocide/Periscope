@@ -1,53 +1,779 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="amber">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Periscope web flasher</title>
+  <title>PERISCOPE — Web Flasher</title>
+  <meta name="description" content="Receive-only 2.4 / 5.8 GHz handheld RF spectrum scanner for the NM-CYD-C5 (ESP32-C5).">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 300' fill='none'%3E%3Crect width='300' height='300' fill='%23000'/%3E%3Cg stroke='%23F5A623' stroke-width='8'%3E%3Cpath d='M150 24 258 86v128l-108 62L42 214V86z'/%3E%3Cellipse cx='150' cy='150' rx='101' ry='43'/%3E%3Cellipse cx='150' cy='150' rx='43' ry='101' opacity='.55'/%3E%3C/g%3E%3Cpath d='M102 150c15-35 81-35 96 0-15 35-81 35-96 0Z' stroke='%23EDEBE6' stroke-width='10'/%3E%3Ccircle cx='150' cy='150' r='18' fill='%23F8CC66'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
   <style>
-    :root { color-scheme: dark; }
-    body { font: 16px/1.5 system-ui, sans-serif; background: #0b0f12; color: #d8e2e8;
-           max-width: 40rem; margin: 3rem auto; padding: 0 1.25rem; }
-    h1 { font-size: 1.6rem; margin-bottom: .25rem; }
-    .sub { color: #7f9aa8; margin-top: 0; }
-    .card { background: #131a1f; border: 1px solid #22303a; border-radius: 10px; padding: 1.25rem 1.5rem; margin: 1.5rem 0; }
-    ol { padding-left: 1.2rem; } li { margin: .35rem 0; }
-    code { background: #1c262d; padding: .1rem .35rem; border-radius: 4px; }
-    .note { color: #7f9aa8; font-size: .9rem; }
-    a { color: #5fd3c6; }
-    esp-web-install-button { --esp-tools-button-color: #128f82; }
+    :root, [data-theme="amber"] {
+      color-scheme: dark;
+      --bg: #000000;
+      --panel: #111110;
+      --panel-2: #191816;
+      --track: #23211E;
+      --border: #363430;
+      --dim: #6E4D1B;
+      --paper: #EDEBE6;
+      --slate: #8F8C84;
+      --accent: #F5A623;
+      --accent-ink: #080604;
+      --secondary: #F8CC66;
+      --peak: #E8452C;
+      --peak-bg: #26100C;
+      --ok: #6FD688;
+      --wave: linear-gradient(90deg, #0C0514 0%, #4A1066 20%, #B82646 42%, #F06E1A 66%, #FBC236 86%, #FFFCE8 100%);
+      --display: "Chakra Petch", system-ui, sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --esp-tools-button-color: #F5A623;
+      --esp-tools-button-text-color: #080604;
+    }
+    [data-theme="phosphor"] {
+      --panel: #0E120E;
+      --panel-2: #151C15;
+      --track: #1D2A1F;
+      --border: #2E3D30;
+      --dim: #466B30;
+      --paper: #F0EDE2;
+      --slate: #8C9E88;
+      --accent: #9CE05A;
+      --accent-ink: #060B06;
+      --secondary: #F5D658;
+      --peak: #EC5A96;
+      --peak-bg: #27101B;
+      --ok: #9CE05A;
+      --wave: linear-gradient(90deg, #06160B 0%, #1E5A2A 24%, #7ECF4B 52%, #F5D658 74%, #EC5A96 90%, #FAF6EA 100%);
+      --esp-tools-button-color: #9CE05A;
+      --esp-tools-button-text-color: #060B06;
+    }
+    [data-theme="cobalt"] {
+      --panel: #0E1217;
+      --panel-2: #151C24;
+      --track: #1B2530;
+      --border: #2B3A4A;
+      --dim: #2B577D;
+      --paper: #E8EEF2;
+      --slate: #8396A6;
+      --accent: #52B2FF;
+      --accent-ink: #04090F;
+      --secondary: #F2C14E;
+      --peak: #F05454;
+      --peak-bg: #291013;
+      --ok: #5CE0A8;
+      --wave: linear-gradient(90deg, #050D24 0%, #123E94 24%, #1AB8DB 50%, #9EE667 74%, #F5C842 90%, #F8FAFC 100%);
+      --esp-tools-button-color: #52B2FF;
+      --esp-tools-button-text-color: #04090F;
+    }
+    [data-theme="crimson"] {
+      --panel: #140E0E;
+      --panel-2: #1E1414;
+      --track: #2A1A1A;
+      --border: #422826;
+      --dim: #702620;
+      --paper: #F0DFD8;
+      --slate: #9E7E78;
+      --accent: #EB4D3D;
+      --accent-ink: #0E0505;
+      --secondary: #F59D42;
+      --peak: #FFCC66;
+      --peak-bg: #2B170B;
+      --ok: #E88D5A;
+      --wave: linear-gradient(90deg, #1C0406 0%, #6E0E16 24%, #D4261E 50%, #F27224 74%, #FABC52 90%, #FFF2E6 100%);
+      --esp-tools-button-color: #EB4D3D;
+      --esp-tools-button-text-color: #0E0505;
+    }
+    [data-theme="mono"] {
+      --panel: #121212;
+      --panel-2: #1C1C1C;
+      --track: #242424;
+      --border: #383838;
+      --dim: #5E5E5E;
+      --paper: #F2F2F2;
+      --slate: #8C8C8C;
+      --accent: #E2E2E2;
+      --accent-ink: #050505;
+      --secondary: #FFFFFF;
+      --peak: #E84033;
+      --peak-bg: #2A100E;
+      --ok: #D8D8D8;
+      --wave: linear-gradient(90deg, #101010 0%, #424242 26%, #828282 54%, #C4C4C4 78%, #FFFFFF 100%);
+      --esp-tools-button-color: #E2E2E2;
+      --esp-tools-button-text-color: #050505;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--paper);
+      font: 400 14px/1.6 var(--mono);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Full-width instrument masthead (matches handheld hardware header) */
+    .masthead {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      position: relative;
+    }
+    .masthead::before, .masthead::after {
+      content: "";
+      position: absolute;
+      bottom: -1px;
+      height: 2px;
+      width: 36px;
+      background: var(--accent);
+    }
+    .masthead::before { left: 0; }
+    .masthead::after { right: 0; }
+
+    .masthead-inner {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand-mark {
+      width: 48px;
+      height: 48px;
+      flex: 0 0 48px;
+      display: block;
+    }
+    .brand-text {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .brand-text h1 {
+      margin: 0;
+      font: 700 clamp(1.35rem, 4.5vw, 1.85rem)/1.05 var(--display);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--paper);
+    }
+    .brand-sub {
+      margin: 4px 0 0;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--slate);
+    }
+    .brand-specs {
+      flex: 0 0 auto;
+      border-left: 1px solid var(--border);
+      padding-left: 14px;
+      text-align: right;
+      font-size: 11px;
+      line-height: 1.45;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .brand-specs .s1 { color: var(--accent); display: block; font-weight: 600; }
+    .brand-specs .s2 { color: var(--secondary); display: block; font-weight: 600; }
+    .brand-specs .s3 { color: var(--slate); display: block; }
+
+    /* Main column */
+    main {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 20px 16px 40px;
+      display: grid;
+      gap: 16px;
+    }
+
+    /* Chamfered octagonal hardware card (2-layer crisp 1px diagonal border) */
+    .card {
+      background: var(--border);
+      padding: 1px;
+      clip-path: polygon(
+        8px 0, calc(100% - 8px) 0, 100% 8px,
+        100% calc(100% - 8px), calc(100% - 8px) 100%,
+        8px 100%, 0 calc(100% - 8px), 0 8px
+      );
+    }
+    .card.primary { background: var(--dim); }
+    .card-in {
+      background: var(--panel);
+      padding: 18px 18px 20px;
+      clip-path: polygon(
+        7.5px 0, calc(100% - 7.5px) 0, 100% 7.5px,
+        100% calc(100% - 7.5px), calc(100% - 7.5px) 100%,
+        7.5px 100%, 0 calc(100% - 7.5px), 0 7.5px
+      );
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .card-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .idx {
+      font: 600 12px/1 var(--mono);
+      color: var(--accent);
+      letter-spacing: 0.04em;
+    }
+    .card-title h2 {
+      margin: 0;
+      font: 700 15px/1.1 var(--display);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--paper);
+    }
+
+    /* Flat-tipped elongated octagon tag (matches obs_pill) */
+    .oct {
+      display: inline-block;
+      background: var(--border);
+      padding: 1px;
+      clip-path: polygon(
+        6px 0, calc(100% - 6px) 0, 100% 6px,
+        100% calc(100% - 6px), calc(100% - 6px) 100%,
+        6px 100%, 0 calc(100% - 6px), 0 6px
+      );
+      flex: 0 0 auto;
+    }
+    .oct-in {
+      display: block;
+      background: var(--panel-2);
+      color: var(--slate);
+      padding: 3px 11px;
+      font: 600 11px/1.2 var(--mono);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      clip-path: polygon(
+        5.5px 0, calc(100% - 5.5px) 0, 100% 5.5px,
+        100% calc(100% - 5.5px), calc(100% - 5.5px) 100%,
+        5.5px 100%, 0 calc(100% - 5.5px), 0 5.5px
+      );
+    }
+    .oct.accent { background: var(--accent); }
+    .oct.accent .oct-in { color: var(--accent); background: var(--panel); }
+
+    /* Thermal color-wave accent strip */
+    .wave-bar {
+      height: 3px;
+      width: 100%;
+      background: var(--wave);
+      margin-bottom: 16px;
+    }
+
+    /* Target hardware spec strip */
+    .spec-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+    .spec-bay {
+      padding: 10px 10px;
+      border-right: 1px solid var(--border);
+    }
+    .spec-bay:last-child { border-right: 0; }
+    .spec-bay .k {
+      display: block;
+      font-size: 10px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--slate);
+      margin-bottom: 2px;
+    }
+    .spec-bay .v {
+      display: block;
+      font: 700 13px/1.2 var(--display);
+      letter-spacing: 0.04em;
+      color: var(--paper);
+    }
+
+    /* Flash action zone */
+    esp-web-install-button {
+      display: block;
+      width: 100%;
+    }
+    esp-web-install-button:not(:defined) [slot="unsupported"],
+    esp-web-install-button:not(:defined) [slot="not-allowed"] {
+      display: none;
+    }
+    .btn-flash {
+      width: 100%;
+      border: 0;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font: 700 15px/1 var(--display);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding: 15px 18px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      clip-path: polygon(
+        8px 0, calc(100% - 8px) 0, 100% 8px,
+        100% calc(100% - 8px), calc(100% - 8px) 100%,
+        8px 100%, 0 calc(100% - 8px), 0 8px
+      );
+      transition: filter 120ms ease, transform 80ms ease;
+    }
+    .btn-flash:hover { filter: brightness(1.08); }
+    .btn-flash:active { transform: translateY(1px); }
+
+    .alert-box {
+      background: var(--peak);
+      padding: 1px;
+      clip-path: polygon(
+        7px 0, calc(100% - 7px) 0, 100% 7px,
+        100% calc(100% - 7px), calc(100% - 7px) 100%,
+        7px 100%, 0 calc(100% - 7px), 0 7px
+      );
+    }
+    .alert-box-in {
+      background: var(--peak-bg);
+      padding: 13px 14px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--paper);
+      clip-path: polygon(
+        6.5px 0, calc(100% - 6.5px) 0, 100% 6.5px,
+        100% calc(100% - 6.5px), calc(100% - 6.5px) 100%,
+        6.5px 100%, 0 calc(100% - 6.5px), 0 6.5px
+      );
+    }
+    .alert-label {
+      display: inline-block;
+      font: 700 11px/1 var(--display);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--peak);
+      margin-bottom: 4px;
+    }
+
+    .flash-meta {
+      margin-top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 14px;
+      font-size: 12px;
+      color: var(--slate);
+    }
+    .dl-link {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 500;
+      border-bottom: 1px solid var(--dim);
+      padding-bottom: 1px;
+    }
+    .dl-link:hover { border-bottom-color: var(--accent); }
+
+    /* Numbered install procedure */
+    .steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 12px;
+    }
+    .steps li {
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr);
+      gap: 10px;
+      align-items: baseline;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--track);
+      font-size: 13px;
+      color: var(--paper);
+    }
+    .steps li:last-child { border-bottom: 0; padding-bottom: 0; }
+    .step-n {
+      font: 600 12px/1 var(--mono);
+      color: var(--accent);
+    }
+    .steps b { color: var(--secondary); font-weight: 600; }
+    code {
+      font: 500 12px/1.3 var(--mono);
+      background: var(--track);
+      border: 1px solid var(--border);
+      color: var(--paper);
+      padding: 1px 6px;
+      word-break: break-word;
+    }
+
+    /* 3-mode capability strip (matches handheld Option C Home) */
+    .modes-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .mode-tile {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .mode-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .mode-tile svg { width: 26px; height: 22px; display: block; }
+    .mode-tile h3 {
+      margin: 0;
+      font: 700 14px/1.1 var(--display);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--paper);
+    }
+    .mode-tile p {
+      margin: 0;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--slate);
+    }
+
+    /* Interactive 5-theme selector bar (mirrors device Settings -> Theme) */
+    .theme-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 4px;
+    }
+    .theme-label {
+      font-size: 11px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--slate);
+    }
+    .theme-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .tbtn {
+      appearance: none;
+      border: 0;
+      background: var(--border);
+      padding: 1px;
+      cursor: pointer;
+      clip-path: polygon(
+        5px 0, calc(100% - 5px) 0, 100% 5px,
+        100% calc(100% - 5px), calc(100% - 5px) 100%,
+        5px 100%, 0 calc(100% - 5px), 0 5px
+      );
+    }
+    .tbtn span {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--panel);
+      color: var(--slate);
+      padding: 4px 10px;
+      font: 600 10.5px/1.2 var(--mono);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      clip-path: polygon(
+        4.5px 0, calc(100% - 4.5px) 0, 100% 4.5px,
+        100% calc(100% - 4.5px), calc(100% - 4.5px) 100%,
+        4.5px 100%, 0 calc(100% - 4.5px), 0 4.5px
+      );
+    }
+    .tbtn .dot {
+      width: 6px;
+      height: 6px;
+      display: inline-block;
+    }
+    .tbtn[aria-pressed="true"] { background: var(--accent); }
+    .tbtn[aria-pressed="true"] span { color: var(--accent); background: var(--panel-2); }
+
+    /* Footer */
+    footer {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 0 16px 36px;
+      border-top: 1px solid var(--track);
+      padding-top: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+      font-size: 11.5px;
+      color: var(--slate);
+    }
+    footer a {
+      color: var(--paper);
+      text-decoration: none;
+      border-bottom: 1px solid var(--border);
+    }
+    footer a:hover { color: var(--accent); border-bottom-color: var(--accent); }
+
+    @media (max-width: 560px) {
+      .masthead-inner { padding: 14px 14px; gap: 11px; }
+      .brand-mark { width: 40px; height: 40px; flex-basis: 40px; }
+      .brand-specs { padding-left: 10px; font-size: 10px; }
+      .spec-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .spec-bay { padding: 8px 8px; }
+      .spec-bay .v { font-size: 12px; }
+      .modes-grid { grid-template-columns: 1fr; }
+      .mode-tile {
+        flex-direction: row;
+        align-items: center;
+        gap: 12px;
+      }
+      .mode-top { flex: 0 0 auto; gap: 10px; }
+    }
   </style>
 </head>
 <body>
-  <h1>Periscope</h1>
-  <p class="sub">Receive-only 2.4 / 5 GHz spectrum scanner for the NM-CYD-C5 (ESP32-C5).</p>
 
-  <div class="card">
-    <esp-web-install-button manifest="manifest.json">
-      <span slot="unsupported">This browser can't flash boards. Use Chrome or Edge on a desktop.</span>
-      <span slot="not-allowed">Flashing needs a secure (https) page.</span>
-    </esp-web-install-button>
-    <p class="note" id="ver"></p>
-  </div>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <!-- Shared d3FRAG Lens Core mark -->
+      <svg class="brand-mark" viewBox="0 0 300 300" fill="none" aria-hidden="true">
+        <g stroke="var(--accent)" stroke-width="7">
+          <path d="M150 24 258 86v128l-108 62L42 214V86z"/>
+          <ellipse cx="150" cy="150" rx="101" ry="43"/>
+        </g>
+        <ellipse cx="150" cy="150" rx="43" ry="101" stroke="var(--dim)" stroke-width="7"/>
+        <path d="M102 150c15-35 81-35 96 0-15 35-81 35-96 0Z" stroke="var(--paper)" stroke-width="9"/>
+        <circle cx="150" cy="150" r="18" fill="var(--secondary)"/>
+      </svg>
 
-  <div class="card">
-    <ol>
-      <li>Plug the board into this computer with a USB-C data cable.</li>
-      <li>Click <b>Connect</b> and pick the <code>USB JTAG/serial debug unit</code> port.</li>
-      <li>Choose <b>Install</b>. Erasing the device also clears saved settings and touch calibration;
-          the board asks you to calibrate again on first boot.</li>
-      <li>If the port does not appear: hold <b>BOOT</b>, tap <b>RESET</b>, release <b>BOOT</b>, then try again.</li>
-    </ol>
-  </div>
+      <div class="brand-text">
+        <h1>Periscope</h1>
+        <p class="brand-sub">RF Spectrum Scanner</p>
+      </div>
 
-  <p class="note">Periscope only listens. It never transmits, apart from the radio chip's own
-  calibration when it tunes. MIT licence.</p>
+      <div class="brand-specs" aria-label="Radio specifications">
+        <span class="s1">2.4 GHz</span>
+        <span class="s2">5.8 GHz</span>
+        <span class="s3">80 MHz</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- 01: Web Flasher -->
+    <section class="card primary" aria-labelledby="h-flash">
+      <div class="card-in">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="idx">01</span>
+            <h2 id="h-flash">Firmware Install</h2>
+          </div>
+          <span class="oct accent"><span class="oct-in" id="ver">FW LOADING</span></span>
+        </div>
+
+        <div class="wave-bar" aria-hidden="true"></div>
+
+        <div class="spec-grid">
+          <div class="spec-bay">
+            <span class="k">Board</span>
+            <span class="v">NM-CYD-C5</span>
+          </div>
+          <div class="spec-bay">
+            <span class="k">Target</span>
+            <span class="v">ESP32-C5</span>
+          </div>
+          <div class="spec-bay">
+            <span class="k">Interface</span>
+            <span class="v">USB-C JTAG</span>
+          </div>
+        </div>
+
+        <esp-web-install-button manifest="manifest.json">
+          <button slot="activate" class="btn-flash" type="button">
+            <span>Connect &amp; Flash NM-CYD-C5</span>
+          </button>
+          <div slot="unsupported" class="alert-box">
+            <div class="alert-box-in">
+              <span class="alert-label">Web Serial Unavailable</span><br>
+              This browser cannot flash boards over USB. Open this page in desktop <b>Chrome</b> or <b>Edge</b>, or download the merged binary below for <code>esptool</code>.
+            </div>
+          </div>
+          <div slot="not-allowed" class="alert-box">
+            <div class="alert-box-in">
+              <span class="alert-label">HTTPS Required</span><br>
+              Web Serial flashing requires a secure (<code>https://</code>) origin.
+            </div>
+          </div>
+        </esp-web-install-button>
+
+        <div class="flash-meta">
+          <span>Single merged flash image @ <code>0x0</code></span>
+          <a class="dl-link" id="bin-link" href="periscope-merged.bin" download>Download periscope-merged.bin</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02: Install Steps -->
+    <section class="card" aria-labelledby="h-steps">
+      <div class="card-in">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="idx">02</span>
+            <h2 id="h-steps">Flash Procedure</h2>
+          </div>
+          <span class="oct"><span class="oct-in">USB3 PORT</span></span>
+        </div>
+
+        <ol class="steps">
+          <li>
+            <span class="step-n">01</span>
+            <div>Connect the <b>NM-CYD-C5</b> to your computer with a USB-C data cable on the native USB port (<b>USB3</b>).</div>
+          </li>
+          <li>
+            <span class="step-n">02</span>
+            <div>Click <b>Connect &amp; Flash</b> and choose the <code>USB JTAG/serial debug unit</code> port.</div>
+          </li>
+          <li>
+            <span class="step-n">03</span>
+            <div>Select <b>Install</b>. Erasing clears saved settings, theme, and touch calibration; the board prompts for a 4-point calibration on first boot.</div>
+          </li>
+          <li>
+            <span class="step-n">04</span>
+            <div>Port missing? Hold <b>BOOT</b>, tap <b>RESET</b>, release <b>BOOT</b>, then try again.</div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 03: Instrument Modes -->
+    <section class="card" aria-labelledby="h-modes">
+      <div class="card-in">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="idx">03</span>
+            <h2 id="h-modes">On-Device Modes</h2>
+          </div>
+          <span class="oct"><span class="oct-in">5 THEMES</span></span>
+        </div>
+
+        <div class="modes-grid">
+          <div class="mode-tile">
+            <div class="mode-top">
+              <span class="idx">01</span>
+              <svg viewBox="0 0 28 22" fill="none" aria-hidden="true">
+                <line x1="2" y1="19" x2="26" y2="19" stroke="var(--border)" stroke-width="1.5"/>
+                <path d="M3 18 C8 18, 10 4, 14 4 C18 4, 20 18, 25 18" stroke="var(--accent)" stroke-width="2" fill="var(--track)"/>
+              </svg>
+            </div>
+            <div>
+              <h3>Live</h3>
+              <p>512-pt FFT &amp; hardware-scrolled waterfall up to 80 MS/s.</p>
+            </div>
+          </div>
+
+          <div class="mode-tile">
+            <div class="mode-top">
+              <span class="idx" style="color:var(--secondary)">02</span>
+              <svg viewBox="0 0 28 22" fill="none" aria-hidden="true">
+                <path d="M7 3H3v16h4M21 3h4v16h-4" stroke="var(--secondary)" stroke-width="2"/>
+                <line x1="7" y1="11" x2="21" y2="11" stroke="var(--border)" stroke-width="1.5" stroke-dasharray="2 2"/>
+                <line x1="10" y1="7" x2="10" y2="15" stroke="var(--slate)" stroke-width="1.5"/>
+                <line x1="18" y1="7" x2="18" y2="15" stroke="var(--slate)" stroke-width="1.5"/>
+                <rect x="13" y="5" width="2.5" height="12" fill="var(--paper)"/>
+              </svg>
+            </div>
+            <div>
+              <h3>Panorama</h3>
+              <p>Spur-stitched 2.4 / 2.4W / 5.8 GHz sweep with zoom &amp; drag.</p>
+            </div>
+          </div>
+
+          <div class="mode-tile">
+            <div class="mode-top">
+              <span class="idx" style="color:var(--peak)">03</span>
+              <svg viewBox="0 0 28 22" fill="none" aria-hidden="true">
+                <circle cx="14" cy="11" r="7.5" stroke="var(--peak)" stroke-width="2"/>
+                <line x1="2" y1="11" x2="8" y2="11" stroke="var(--paper)" stroke-width="1.5"/>
+                <line x1="20" y1="11" x2="26" y2="11" stroke="var(--paper)" stroke-width="1.5"/>
+                <line x1="14" y1="1" x2="14" y2="5.5" stroke="var(--paper)" stroke-width="1.5"/>
+                <line x1="14" y1="16.5" x2="14" y2="21" stroke="var(--paper)" stroke-width="1.5"/>
+                <circle cx="14" cy="11" r="2.2" fill="var(--paper)"/>
+              </svg>
+            </div>
+            <div>
+              <h3>Find</h3>
+              <p>Single-frequency hot/cold meter with Geiger tone &amp; RGB LED.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Theme Preview Bar (matches the 5 on-device themes) -->
+    <div class="theme-bar" role="group" aria-label="Preview on-device color themes">
+      <span class="theme-label">Theme Preview</span>
+      <div class="theme-pills">
+        <button class="tbtn" type="button" data-set-theme="amber" aria-pressed="true"><span><i class="dot" style="background:#F5A623"></i>Amber</span></button>
+        <button class="tbtn" type="button" data-set-theme="phosphor" aria-pressed="false"><span><i class="dot" style="background:#9CE05A"></i>Phosphor</span></button>
+        <button class="tbtn" type="button" data-set-theme="cobalt" aria-pressed="false"><span><i class="dot" style="background:#52B2FF"></i>Cobalt</span></button>
+        <button class="tbtn" type="button" data-set-theme="crimson" aria-pressed="false"><span><i class="dot" style="background:#EB4D3D"></i>Crimson</span></button>
+        <button class="tbtn" type="button" data-set-theme="mono" aria-pressed="false"><span><i class="dot" style="background:#E2E2E2"></i>Mono</span></button>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <span>Periscope only listens &mdash; no transmit commands (radio boot/retune calibration only). MIT licence.</span>
+    <a href="https://github.com/d3mocide/periscope" rel="noopener">GitHub &nearr;</a>
+  </footer>
 
   <script>
-    fetch("manifest.json").then(r => r.json())
-      .then(m => { document.getElementById("ver").textContent = "Firmware " + m.version; })
-      .catch(() => {});
+    // Load firmware version & binary path stamped by CI into manifest.json
+    fetch("manifest.json")
+      .then(r => r.json())
+      .then(m => {
+        if (m && m.version) {
+          document.getElementById("ver").textContent = "FW " + m.version;
+        }
+        const part = m && m.builds && m.builds[0] && m.builds[0].parts && m.builds[0].parts[0];
+        if (part && part.path) {
+          const a = document.getElementById("bin-link");
+          a.href = part.path;
+          a.textContent = "Download " + part.path;
+        }
+      })
+      .catch(() => {
+        document.getElementById("ver").textContent = "FW READY";
+      });
+
+    // Sync interactive theme preview (matches the 5 themes in firmware/main/obs_theme.c)
+    const root = document.documentElement;
+    const btns = document.querySelectorAll("[data-set-theme]");
+    function applyTheme(t) {
+      root.setAttribute("data-theme", t);
+      btns.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.setTheme === t)));
+      try { localStorage.setItem("periscope-theme", t); } catch (_) {}
+    }
+    try {
+      const saved = localStorage.getItem("periscope-theme");
+      if (saved && document.querySelector('[data-set-theme="' + saved + '"]')) applyTheme(saved);
+    } catch (_) {}
+    btns.forEach(b => b.addEventListener("click", () => applyTheme(b.dataset.setTheme)));
   </script>
 </body>
 </html>

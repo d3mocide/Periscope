@@ -4,6 +4,35 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Web flasher overhaul (`web/index.html`)
+
+**Why:** Will asked to overhaul the plain GitHub Pages web flasher
+(`web/index.html`) so it matches the new Periscope handheld UI.
+
+**What:**
+- Rebuilt `web/index.html` in the same Avionics Graphite & Plasma Amber
+  language as the device:
+  - Full-width matte masthead with inline SVG Lens Core mark, Chakra Petch
+    wordmark, and `2.4 GHz / 5.8 GHz / 80 MHz` spec stack.
+  - 45° chamfered octagonal cards and flat-tipped elongated octagon tags (`FW`,
+    `USB3 PORT`, `5 THEMES`), thermal color-wave accent strip, and 3-bay target
+    hardware spec grid (`NM-CYD-C5`, `ESP32-C5`, `USB-C JTAG`).
+  - Custom-styled `esp-web-tools@10.5.2` `slot="activate"` chamfered action
+    button, crisp `unsupported` / `not-allowed` alert cards, FOUC guard before
+    custom-element upgrade, and direct `periscope-merged.bin` download link.
+  - `02 FLASH PROCEDURE` numbered steps, `03 ON-DEVICE MODES` strip using the
+    same 3 geometric hardware glyphs (`LIVE`, `PANORAMA`, `FIND`), and an
+    interactive **5-theme preview bar** (`AMBER`, `PHOSPHOR`, `COBALT`,
+    `CRIMSON`, `MONO`, persisted in `localStorage`).
+- Compatible with `.github/workflows/firmware.yml` and `web/manifest.json`
+  unchanged.
+
+**Verification:**
+- Visually verified desktop (`760 px`) and mobile (`390 px`) renders via
+  headless browser preview (`html_preview`).
+
+---
+
 ## 2026-12-24 — Public repo; audit fixes
 
 **Why:** Will made the repo public (github.com/d3mocide/periscope). The spec
