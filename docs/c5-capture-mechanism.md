@@ -225,8 +225,14 @@ through the antenna**. `[esp-sdr docs]`
 C5 sequence `[esp-sdr source]`, against esp-phy-lib `e294ff0` (**unverified on
 `5695f4f`**):
 
-1. While measuring, force the analog channel to the requested frequency.
-   ESP-SDR wraps `phy_chip_set_chan_ana` at link time for this.
+0. Take the PHY lock for the whole calibration: `phy_get_lock()` from
+   ESP-IDF's `esp_private/phy.h`, then `_lock_acquire` / `_lock_release`. This
+   stops the PHY's own background tracking from running at the same time.
+   `[esp-sdr source]` Interrupts must stay **on**: step 6 prints internally
+   (`phy_gen_rx_gain_table` calls `phy_printf`). `[Espressif binary]`
+1. While measuring, force the analog channel to the requested frequency (see
+   §10.1). Call the real `phy_chip_set_chan_ana(mhz)` once yourself at the
+   start, then keep the wrapper active until step 6 is done.
 2. Clear the manual-gain force bit (§9).
 3. `band = phy_param[42]` (non-zero means 5 GHz).
 4. The flags word is the `uint32_t` at `phy_param + 148`. Clear `0x280`; this
@@ -236,6 +242,76 @@ C5 sequence `[esp-sdr source]`, against esp-phy-lib `e294ff0` (**unverified on
    then `phy_adc_rate_cal_rxdc()`, then
    `phy_set_rx_gain_cal_dc(1, 1, phy_param + 348, phy_param + 904)`.
 6. Set `0x480` in the flags word, then call `phy_set_rx_gain_table(mhz, 0)`.
+   Turn the wrapper off (step 1) and release the lock (step 0).
+7. **Retune fully**: `phy_set_chanfreq(mhz, mode)`, then the §7 post-tune
+   sequence, then re-apply your filter and gain settings. ESP-SDR always
+   calibrates *first* and tunes *after*; it never captures straight after
+   calibrating. `[esp-sdr source]`
+
+`phy_param` is a byte array, and all the offsets above are **byte** offsets.
+`phy_set_rx_gain_cal_dc` reads the band byte at offset 42 itself.
+`[Espressif binary]` The flags word at +148 isn't read by any of the functions
+below, so its meaning can't be confirmed from them. The bench values
+(`0x008094b8` → `0x00809438` → `0x008094b8`) follow the pattern expected.
+
+### 10.1 Why step 1 matters, and the wrapper `[Espressif binary]` unless noted
+
+- `phy_chip_set_chan_ana` takes **one argument: the frequency in MHz**. It
+  only reprograms the RF PLL, calling
+  `phy_set_channel_rfpll_freq_new(mhz, phy_param[49], 0)`.
+- `phy_set_rx_gain_cal_dc` **retunes the radio itself** to fixed reference
+  frequencies before each measurement:
+  - **2.4 GHz** (band byte 0): one pass at **2432 MHz**.
+  - **5 GHz** (band byte ≠ 0): seven passes, at **5210, 5290, 5530, 5610, 5690,
+    5775 and 5855 MHz**.
+  - Each pass measures 7 gain steps (second argument 0) or 9 (second argument
+    ≠ 0), through `phy_rfrx_rxdc_cal_new`.
+
+  So without step 1 the DC offsets are measured at 2432 MHz (or the 5 GHz
+  reference points), not at your frequency. The calibration then fixes
+  nothing at your LO. That matches the bench result: no improvement after a
+  retune.
+- ESP-SDR's wrapper `[esp-sdr source]`: link with
+  `-Wl,--wrap=phy_chip_set_chan_ana`. While a "measurement frequency" variable
+  is non-zero, the wrapper calls the real function with **that** frequency
+  instead of the one it was given. When the variable is 0 it passes the
+  argument through unchanged. The variable is set to the target frequency at
+  the start of step 1 and cleared after step 6. Effect: every reference pass,
+  and all seven 5 GHz bins, are measured at the requested LO.
+- `--wrap` only redirects calls made from *other* object files.
+  `phy_set_rx_gain_cal_dc` lives in `phy_rx_cal.o` and
+  `phy_chip_set_chan_ana` in `phy_rfpll.o`, so the call is redirected.
+- **Why the receiver goes dead:** every measurement pass forces PBUS test and
+  debug states (`phy_pbus_debugmode`, `phy_pbus_force_test`), and ends with
+  `phy_pbus_xpd_rx_off()` and `phy_pbus_workmode()`. The receive front end is
+  left powered off in a forced state. `phy_pbus_xpd_rx_on` alone doesn't undo
+  that; the full retune in step 7 does.
+- **A retune doesn't wipe the calibration:** `phy_set_chanfreq` →
+  `phy_chip_set_chan` → `phy_set_rx_gain_table`, which rebuilds the gain/DC
+  memory from the tables in `phy_param` that the calibration just filled. This
+  is read from the call graph only; the bench check is that the DC spike stays
+  small after step 7.
+- **Staleness** `[esp-sdr source]`: the PHY can re-measure DC in the
+  background and replace the tables. ESP-SDR detects this by also wrapping
+  `phy_set_rx_gain_cal_dc`, counting calls, and re-calibrating before the next
+  capture if the count changed since its own calibration.
+
+### 10.2 Transmit reachability `[Espressif binary]`
+
+- A static call graph of `libphy.a` (direct calls only) from
+  `phy_set_rx_gain_cal_dc`, `phy_adc_rate_cal_rxdc`, `phy_set_rx_gain_table`,
+  `phy_chip_set_chan_ana` and `phy_set_chanfreq` reaches **no** call to
+  `phy_start_tx_tone_step` or any other tone or TX-calibration function.
+- `phy_start_tx_tone_step` is called only by `phy_get_loop_snr`,
+  `phy_get_power_atten`, `phy_meas_tone_pwr_db`, `phy_pwdet_ref_code`,
+  `phy_rfcal_pwrctrl`, `phy_rfcal_rxiq`, `phy_rfcal_txcap`, `phy_rfrx_gain_cal`,
+  `phy_set_rx_gain_cal_iq`, `phy_txdc_cal`, `phy_txdc_cal_pwdet_init` and
+  `phy_xtal_duty_cal`. None of them is reachable from the five functions
+  above. That's why `phy_rx_cal.o` references the tone without this path
+  using it.
+- Limits: this covers direct calls inside `libphy.a` only. Calls into ROM,
+  other libraries, or through function pointers aren't covered. D-6 accepts
+  calibration emissions anyway.
 
 ESPsoup also has a hardware DC-calibration method that runs before long runs,
 with 5 GHz DC at −27 to −47 dB. It needs manual gain. `[ESPsoup docs]` The

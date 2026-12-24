@@ -101,7 +101,7 @@ bench.
   when writing all ones), `0x600a0800` = `0x00000007`, `0x600a20b4` =
   `0x00000000` at first capture.
 
-## R-3 — §10 DC calibration on our PHY library (open, BLOCKING since 2026-12-23)
+## R-3 — §10 DC calibration on our PHY library (answered 2026-12-23)
 
 Will wants the PHY's own DC calibration as well as the software DC blocker,
 and accepted its calibration emissions (D-6). So the safety questions below
@@ -142,3 +142,40 @@ Most likely cause: step 1 is missing. Both `phy_set_rx_gain_cal_dc` and
 3b. Anything ESP-SDR does after step 6 to put the receiver back into normal
     receive (a retune? which call?), and whether a retune overwrites the
     calibrated DC values.
+
+**Answer (spec author, 2026-12-23):** spec §10 (new steps 0 and 7), §10.1 and
+§10.2, from a disassembly of our own `libphy.a` (`5695f4f`) plus ESP-SDR's
+source.
+
+- **3a.** `phy_chip_set_chan_ana(uint32_t mhz)`: one argument, the frequency in
+  MHz. It only reprograms the RF PLL. `phy_set_rx_gain_cal_dc` calls it itself
+  with fixed reference frequencies: 2432 MHz for 2.4 GHz, and 5210, 5290,
+  5530, 5610, 5690, 5775 and 5855 MHz for 5 GHz. So without step 1 you
+  calibrated at 2432 MHz, not at your LO. ESP-SDR's wrapper
+  (`-Wl,--wrap=phy_chip_set_chan_ana`) substitutes the target frequency for
+  whatever it's given while a measurement-frequency variable is non-zero. That
+  variable is set at step 1 and cleared after step 6; otherwise the wrapper
+  passes the argument through unchanged. Also call the real function once with
+  the target frequency at the start.
+- **3b.** Each measurement pass leaves the receive front end off
+  (`phy_pbus_xpd_rx_off` + `phy_pbus_workmode`, after forcing PBUS test states),
+  so `rxon` can't revive it. ESP-SDR calibrates *before* tuning: calibrate,
+  then `phy_set_chanfreq(mhz, mode)`, then the §7 post-tune sequence, then
+  filter and gain (new step 7). That retune rebuilds the gain/DC memory from
+  the freshly measured tables (`phy_chip_set_chan` → `phy_set_rx_gain_table`),
+  so it doesn't wipe them. Your spike came back after the retune because the
+  measurement was taken at 2432 MHz. Hold the PHY lock (`phy_get_lock()`) for
+  the whole calibration, with interrupts on.
+- **1.** Offsets are bytes; `phy_param[42]` is a byte, read by
+  `phy_set_rx_gain_cal_dc` itself. The +148 flags word isn't read by these
+  functions, so its meaning isn't confirmed statically; your bench values fit.
+  `phy_set_rx_gain_cal_dc` and `phy_adc_rate_cal_rxdc` reach no tone function
+  at all (§10.2), whatever the flags are.
+- **2.** `phy_set_rx_gain_table` reaches no transmit function (it builds and
+  writes gain memory).
+- **4.** `phy_set_chanfreq` (either mode) reaches no tone or TX-calibration
+  function in the static graph. Limits are in §10.2.
+
+Bench check to close this: with the wrapper and step 7, the DC spike at
+2380 MHz should drop well below 25 dB, and stay down across a few snapshots.
+
