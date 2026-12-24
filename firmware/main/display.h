@@ -24,6 +24,12 @@
 esp_err_t display_init(void);
 void display_backlight(bool on);
 void display_fill(int x, int y, int w, int h, uint16_t color);
+// Byte-swapped RGB565, the order the panel takes over SPI (for row callbacks).
+#define DISPLAY_BE(c) ((uint16_t)(((c) >> 8) | ((c) << 8)))
+// Fills a w x h region row by row: fn writes w big-endian RGB565 pixels for
+// row y (0 = top of the region). Takes the bus lock; rows go out in strips.
+typedef void (*display_row_fn)(int y, uint16_t *row_be, void *ctx);
+void display_render(int x, int y, int w, int h, display_row_fn fn, void *ctx);
 // Draws text with the 5x7 font, each pixel scaled to scale x scale.
 // Returns the x just past the last character.
 int display_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale);

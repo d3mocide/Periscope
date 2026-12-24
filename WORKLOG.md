@@ -4,6 +4,76 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-23 — P2: on-device spectrum and waterfall, frame rate measured
+
+**What runs:** after boot, `scanner_run()` (`main/scanner.c`) replaces the P0
+touch/LED loop. Each frame does four things:
+
+1. `capture_snapshot_fast()` captures into bank 1. Sentinels are written only
+   around the end, and the samples are read in place under `capture_lock`.
+2. `dsp_spectrum()` (`main/dsp.c`) processes the samples, all in fixed point:
+   - mean removal, the P1 software DC blocker (Q4, shift 7);
+   - a Hann window and a 512-point radix-2 FFT;
+   - |X|² averaged over 4/8/16/24 blocks after a 1024-sample settle skip;
+   - output in dB×10.
+3. The noise floor is the median of the central 70% of bins excluding DC ±2,
+   smoothed exponentially.
+4. The display is redrawn:
+   - status line with MHz, rate, peak and fps;
+   - frequency axis;
+   - 80 px spectrum, 60 dB tall, with a 10 dB grid;
+   - 112-row waterfall: a ring buffer of pre-swapped RGB565 in PSRAM, painted
+     through the new `display_render()` row callback;
+   - five buttons: F−, F+, step (1/5/20 MHz), rate (80/40/20/10/4 MS/s),
+     averaging (4/8/16/24).
+
+Controls:
+- Tap the spectrum or waterfall to tune there (nearest MHz).
+- BOOT pauses and resumes.
+- The host console keeps working. `tune` is followed by the scanner. A new
+  `scan <rate> <avg>` command sets the table indices for bench sweeps.
+
+**Bug found on the bench:** `db10()` divided by 25600 instead of 256000, so
+levels were 10× too large and the 60 dB display was really showing 6 dB. It
+printed a floor of 788.8 "dB". Fixed; the floor now reads 63–84 dB
+(uncalibrated, and it moves with AGC).
+
+**Frame rate, measured** at 2462 MHz (Wi-Fi ch 11, the P1 known signal). These
+are 2 s windows from the `scan:` log, taken with `fpssweep.py` (scratch):
+
+| rate MS/s | avg 4 | avg 24 |
+|---|---|---|
+| 80 | 19.8–20.0 | 14.2–14.8 |
+| 40 | 19.6 | 14.3–17.3 |
+| 20 | 19.8–20.0 (avg 8: 17.6–19.4) | 14.2 |
+| 10 | 19.9 | 14.2–16.7 |
+| 4  | 20.0 | 14.0–14.2 |
+
+Per frame:
+- capture 0.1–3.4 ms (3.4 ms is the 4 MS/s, 24-block worst case);
+- DSP about 0.9 ms per FFT block, so 22 ms at 24 blocks;
+- **draw about 40 ms**, the 192 redrawn rows at 40 MHz SPI.
+
+Draw is the bottleneck and caps the rate at about 20 fps. Every setting stays
+above the 10 fps gate.
+
+**Memory:**
+- statics end at `_bss_end` 0x4081dcd0 (limit 0x40820000);
+- DSP buffers are on the heap;
+- the waterfall ring is in PSRAM.
+
+**Not done / notes:**
+- Gain is AGC only; manual gain waits on spec open question 3.
+- The waterfall scrolls in software. Panel hardware scroll (VSCRSADD) runs
+  along the panel's native 320-line axis, which is horizontal in this
+  landscape layout. Using it would mean a portrait UI or a sideways waterfall,
+  so it is left as a later option. It would cut most of the draw time.
+- Peak levels on Wi-Fi swing from +2 to +50 dB between windows, which is
+  expected for bursty traffic.
+- The on-screen result still needs Will's visual check (photo).
+
+---
+
 ## 2026-12-23 — P1 closed
 
 Will called P1 done with the software DC blocker as the DC fix. Chip DC

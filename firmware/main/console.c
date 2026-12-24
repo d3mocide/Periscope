@@ -1,4 +1,5 @@
 #include "console.h"
+#include "scanner.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -122,10 +123,14 @@ static void cmd(char *line)
     } else if (!strcmp(argv[0], "hold") && argc == 2) {
         capture_set_trigger_hold(strtoul(argv[1], NULL, 0));
         printf("@OK hold\n");
+    } else if (!strcmp(argv[0], "scan") && argc == 3) {
+        // scanner settings by table index: scan <rate 0-4> <avg 0-3>
+        bool ok = scanner_set(atoi(argv[1]), atoi(argv[2]));
+        printf(ok ? "@OK scan\n" : "@ERR scan <rate 0-4> <avg 0-3>\n");
     } else if (!strcmp(argv[0], "ping")) {
         printf("@OK pong mhz=%lu\n", (unsigned long)capture_tuned_mhz());
     } else {
-        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | ping\n");
+        printf("@ERR unknown: tune <mhz> | dccal | cap <div> <n> | best <div> <n> <tries> | rd <hexaddr> | scan <rate> <avg> | ping\n");
     }
     fflush(stdout);
 }

@@ -1,0 +1,21 @@
+// Fixed-point spectrum for live display (the C5 has no FPU).
+// Pipeline per snapshot: sign-extend I/Q (spec section 5), remove the mean,
+// one-pole DC blocker (y = x - x' + (1 - 2^-7) y', corner ~25 kHz at 20 MS/s;
+// the P1 fix), Hann window, 512-point FFT, average |X|^2 over blocks, dB.
+#pragma once
+
+#include <stdint.h>
+#include "esp_err.h"
+
+#define DSP_N      512
+#define DSP_SKIP   1024    // samples dropped while the DC blocker settles
+
+esp_err_t dsp_init(void);
+// Samples needed for `blocks` averaged FFTs.
+static inline uint32_t dsp_samples_for(int blocks) { return DSP_SKIP + (uint32_t)blocks * DSP_N; }
+// Spectrum in tenths of a dB (arbitrary reference), FFT-shifted: out[0] is
+// -fs/2, out[DSP_N/2] is the LO. Returns the number of blocks averaged.
+int dsp_spectrum(const uint32_t *words, uint32_t count, int16_t *out_db10);
+// Median of the bins inside the analog passband (central 70 %, DC excluded),
+// in tenths of a dB: the in-band noise floor (spec section 13).
+int16_t dsp_noise_floor(const int16_t *db10);

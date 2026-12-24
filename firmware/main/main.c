@@ -8,6 +8,7 @@
 #include "console.h"
 #include "display.h"
 #include "extras.h"
+#include "scanner.h"
 #include "sdcard.h"
 #include "touch.h"
 #include "touch_cal.h"
@@ -96,19 +97,6 @@ static void show_i2c(const uint8_t *found, int n)
     display_text(8, 114, buf, n > 0 ? COLOR_GREEN : COLOR_GREY, COLOR_BLACK, 2);
 }
 
-// BOOT press cycles the RGB LED: off, red, green, blue, white, off ...
-static void led_cycle(void)
-{
-    static int step;
-    static const uint8_t c[5][3] = {
-        { 0, 0, 0 }, { LED_LEVEL, 0, 0 }, { 0, LED_LEVEL, 0 }, { 0, 0, LED_LEVEL }, { LED_LEVEL, LED_LEVEL, LED_LEVEL },
-    };
-    static const char *name[5] = { "off", "red", "green", "blue", "white" };
-    step = (step + 1) % 5;
-    rgb_led_set(c[step][0], c[step][1], c[step][2]);
-    speaker_beep(step == 0 ? 660 : 990, 40);
-    ESP_LOGI(TAG, "RGB LED %s", name[step]);
-}
 
 static void nvs_up(void)
 {
@@ -206,31 +194,8 @@ void app_main(void)
         ESP_LOGI(TAG, "touch calibration loaded from NVS");
     }
 
-    display_text(8, 200, "TOUCH THE SCREEN", COLOR_GREY, COLOR_BLACK, 2);
+    // P2: live spectrum and waterfall. BOOT pauses; the host console still works.
+    vTaskDelay(pdMS_TO_TICKS(1500));   // leave the status screen up a moment
+    scanner_run(touch_err == ESP_OK ? &cal : NULL);
 
-    int last_btn = gpio_get_level(PIN_BOOT_BTN);
-    int idle_polls = 0;
-    while (true) {
-        touch_sample_t t;
-        if (touch_err == ESP_OK && touch_read(&t) == ESP_OK && t.pressed) {
-            int sx, sy;
-            char buf[40];
-            touch_cal_map(&cal, &t, &sx, &sy);
-            ESP_LOGI(TAG, "touch x=%d y=%d (raw x=%u y=%u z=%u)", sx, sy, t.x, t.y, t.z);
-            snprintf(buf, sizeof buf, "X%3d Y%3d Z%4u ", sx, sy, t.z);
-            display_text(8, 200, buf, COLOR_CYAN, COLOR_BLACK, 2);
-            display_fill(sx - 1, sy - 1, 3, 3, COLOR_WHITE);
-            idle_polls = 0;
-        } else if (++idle_polls == 500) {
-            ESP_LOGI(TAG, "no touch for 10 s");
-        }
-
-        int b = gpio_get_level(PIN_BOOT_BTN);
-        if (b != last_btn) {
-            ESP_LOGI(TAG, "BOOT button %s", b ? "released" : "pressed");
-            last_btn = b;
-            if (!b) led_cycle();
-        }
-        vTaskDelay(pdMS_TO_TICKS(20));   // single core: always yield
-    }
 }

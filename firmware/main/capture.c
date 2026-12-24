@@ -10,6 +10,7 @@
 #include "esp_private/phy.h"
 #include <sys/lock.h>
 #include "esp_timer.h"
+#include "freertos/semphr.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -93,7 +94,7 @@ void __wrap_phy_set_rx_gain_cal_dc(uint32_t a, uint32_t b, void *c, void *d)
 #define MODE_SRC_IQ      15u
 #define MODE_POS_MASK    0x1ffffu
 #define LANE_FIELDS_MASK 0x00ffffffu
-#define LANE_PLAIN_IQ    (24u | 25u << 6 | 26u << 12 | 27u << 18)   // = 0x006C1658
+#define LANE_PLAIN_IQ    (24u | 25u << 6 | 26u << 12 | 27u << 18)   // = 0x006DA658 (spec hex is a slip)
 #define LANE_ENABLE      (1u << 24)
 #define OWNER_BANK_MASK  (0xfu << 8)
 #define OWNER_BANK1      0x200u
@@ -101,6 +102,17 @@ void __wrap_phy_set_rx_gain_cal_dc(uint32_t a, uint32_t b, void *c, void *d)
 #define DONE_TIMEOUT_US  20000
 
 static uint32_t s_mhz;
+static SemaphoreHandle_t s_lock;
+
+void capture_lock(void)
+{
+    xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);
+}
+
+void capture_unlock(void)
+{
+    xSemaphoreGiveRecursive(s_lock);
+}
 static uint32_t s_trigger_hold_us;
 
 void capture_set_trigger_hold(uint32_t us)
@@ -110,6 +122,8 @@ void capture_set_trigger_hold(uint32_t us)
 
 esp_err_t capture_radio_init(void)
 {
+    s_lock = xSemaphoreCreateRecursiveMutex();
+    if (!s_lock) return ESP_ERR_NO_MEM;
     esp_err_t err = esp_event_loop_create_default();
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return err;
 
@@ -130,14 +144,16 @@ esp_err_t capture_radio_init(void)
 
 void capture_rx_on(void)
 {
+    capture_lock();
     phy_stop_tx_tone(1);
     phy_pbus_workmode();
     phy_pbus_xpd_tx_off();
     phy_pbus_xpd_rx_on(1);
     phy_set_rxclk_en(1);
+    capture_unlock();
 }
 
-esp_err_t capture_tune(uint32_t mhz)
+static esp_err_t tune_impl(uint32_t mhz)
 {
     if (mhz < 2000 || mhz > 6000) return ESP_ERR_INVALID_ARG;
     phy_set_chanfreq(mhz, 0);
@@ -152,7 +168,7 @@ esp_err_t capture_tune(uint32_t mhz)
 
 static uint32_t s_cal_mhz, s_cal_calls;   // our last calibration and the call count after it
 
-esp_err_t capture_dc_cal(cap_dccal_t *out)
+static esp_err_t dc_cal_impl(cap_dccal_t *out)
 {
     if (!s_mhz || !out) return ESP_ERR_INVALID_STATE;
     const uint32_t mhz = s_mhz;
@@ -230,21 +246,9 @@ static inline void fence(void)
 static bool s_gate_checked;
 static uint32_t s_gate_value;
 
-esp_err_t capture_snapshot(uint32_t divider, uint32_t count, uint32_t *half_out, cap_info_t *info)
+// Spec section 3.1 arm / go / wait / stop. Caller holds the capture lock.
+static void dump_run(uint32_t divider, uint32_t count, cap_info_t *info)
 {
-    if (divider > 7 || count < 1 || count > CAP_MAX_SAMPLES || !half_out || !info) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    volatile uint32_t *bank1 = (volatile uint32_t *)BANK1_BASE;
-    memset(info, 0, sizeof *info);
-    info->mhz = s_mhz;
-    info->divider = divider;
-    info->count = count;
-
-    // Sentinel fill while the CPU owns bank 1.
-    for (int i = 0; i < BANK1_WORDS; i++) bank1[i] = SENTINEL;
-    fence();
-
     // Spec section 3.1. Interrupts stay on (spec correction 2026-12-23): only
     // this code ever touches bank 1, and the heap can't reach it (section 2).
     // Only dump-engine and SRAM-owner registers are written; nothing here
@@ -309,6 +313,25 @@ esp_err_t capture_snapshot(uint32_t divider, uint32_t count, uint32_t *half_out,
     info->owner_after = REG32(REG_SRAM_OWNER);
     info->call_us = (uint32_t)(t1 - t0);
     info->done_bits = c & CTRL_DONE;
+}
+
+
+static esp_err_t snapshot_impl(uint32_t divider, uint32_t count, uint32_t *half_out, cap_info_t *info)
+{
+    if (divider > 7 || count < 1 || count > CAP_MAX_SAMPLES || !half_out || !info) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    volatile uint32_t *bank1 = (volatile uint32_t *)BANK1_BASE;
+    memset(info, 0, sizeof *info);
+    info->mhz = s_mhz;
+    info->divider = divider;
+    info->count = count;
+
+    // Sentinel fill while the CPU owns bank 1.
+    for (int i = 0; i < BANK1_WORDS; i++) bank1[i] = SENTINEL;
+    fence();
+
+    dump_run(divider, count, info);
 
     // Which half did the dump write, and how much of it?
     info->half = -1;
@@ -346,5 +369,51 @@ esp_err_t capture_read_reg(uint32_t addr, uint32_t *val)
 {
     if (addr < 0x60000000u || addr > 0x600ffffcu || (addr & 3)) return ESP_ERR_INVALID_ARG;
     *val = REG32(addr);
+    return ESP_OK;
+}
+
+esp_err_t capture_tune(uint32_t mhz)
+{
+    capture_lock();
+    esp_err_t err = tune_impl(mhz);
+    capture_unlock();
+    return err;
+}
+
+esp_err_t capture_dc_cal(cap_dccal_t *out)
+{
+    capture_lock();
+    esp_err_t err = dc_cal_impl(out);
+    capture_unlock();
+    return err;
+}
+
+esp_err_t capture_snapshot(uint32_t divider, uint32_t count, uint32_t *half_out, cap_info_t *info)
+{
+    capture_lock();
+    esp_err_t err = snapshot_impl(divider, count, half_out, info);
+    capture_unlock();
+    return err;
+}
+
+esp_err_t capture_snapshot_fast(uint32_t divider, uint32_t count, const uint32_t **data, cap_info_t *info)
+{
+    if (divider > 7 || count < 1 || count > CAP_MAX_SAMPLES || !data || !info) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    volatile uint32_t *half = (volatile uint32_t *)(BANK1_BASE + 4 * CAP_HALF_WORDS);
+    memset(info, 0, sizeof *info);
+    info->mhz = s_mhz;
+    info->divider = divider;
+    info->count = count;
+    // Short-capture check: sentinels on the last expected word and the guard words.
+    for (uint32_t i = count - 1; i < count + 4 && i < CAP_HALF_WORDS; i++) half[i] = SENTINEL;
+    fence();
+    dump_run(divider, count, info);
+    info->half = 1;
+    *data = (const uint32_t *)half;
+    if (!info->done_bits) return ESP_ERR_TIMEOUT;
+    if (half[count - 1] == SENTINEL) return ESP_ERR_INVALID_SIZE;   // short capture
+    if (count < CAP_HALF_WORDS && half[count] != SENTINEL) return ESP_ERR_INVALID_STATE;   // overran
     return ESP_OK;
 }

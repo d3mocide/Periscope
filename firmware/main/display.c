@@ -151,3 +151,16 @@ int display_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scal
     bus_unlock();
     return x;
 }
+
+void display_render(int x, int y, int w, int h, display_row_fn fn, void *ctx)
+{
+    if (w <= 0 || h <= 0 || w > DISPLAY_W) return;
+    const int rows_per = STRIP_PIXELS / w;
+    bus_lock();
+    for (int row = 0; row < h; row += rows_per) {
+        const int n = (h - row < rows_per) ? h - row : rows_per;
+        for (int r = 0; r < n; r++) fn(row + r, s_strip + r * w, ctx);
+        blit(x, y + row, w, n, s_strip);
+    }
+    bus_unlock();
+}

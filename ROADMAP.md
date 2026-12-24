@@ -46,14 +46,21 @@ removed by the software DC blocker; statics end 0x4081d3e0.
 
 ## P2 — Spectrum and waterfall on the device
 
-- [ ] On-device FFT (256–1024 bins, windowed, averaged), DC handling, and an
-  in-band noise-floor estimate.
-- [ ] A spectrum line and a waterfall on the ST7789, using hardware vertical
-  scroll if the panel supports it.
-- [ ] Touch to set the frequency, span and rate. Manual or AGC gain.
+- [x] On-device FFT (256–1024 bins, windowed, averaged), DC handling, and an
+  in-band noise-floor estimate. Uses 512 bins, Hann, 4–24 averages, the P1
+  DC blocker, and a median floor.
+- [x] A spectrum line and a waterfall on the ST7789. The waterfall scrolls in
+  software: hardware scroll runs along the wrong axis in landscape. It is a
+  later option and would cut the 40 ms draw time.
+- [x] Touch to set the frequency, span and rate. AGC gain only; manual gain
+  waits on spec open question 3.
 
 **Gate:** live spectrum and waterfall at at least 10 frames/s on a known
 signal, with the frame rate measured, not estimated.
+
+*Status:* frame rate measured at 14.0–20.0 fps across all rate and averaging
+settings on 2462 MHz Wi-Fi (WORKLOG 2026-12-23). The on-screen spectrum and
+waterfall still need a visual check before the gate is closed.
 
 ## P3 — Panorama
 

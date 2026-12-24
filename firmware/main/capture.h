@@ -54,4 +54,12 @@ bool capture_dc_cal_fresh(void);
 uint32_t capture_rxdc_calls(void);
 // Bench knob: how long the trigger bit stays high (us, max 1000).
 void capture_set_trigger_hold(uint32_t us);
+// Fast path for live display: no 128 KiB sentinel fill and no copy. *data
+// points at the samples in bank 1 (upper half). Hold capture_lock() across
+// the call and while reading *data, so nothing re-arms the dump meanwhile.
+esp_err_t capture_snapshot_fast(uint32_t divider, uint32_t count, const uint32_t **data, cap_info_t *info);
+// One owner of the radio and the dump at a time (host console vs on-screen
+// scanner). Recursive; every public capture_* call takes it itself.
+void capture_lock(void);
+void capture_unlock(void);
 esp_err_t capture_read_reg(uint32_t addr, uint32_t *val);
