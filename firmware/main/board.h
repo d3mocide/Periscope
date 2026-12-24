@@ -36,6 +36,12 @@
 #ifndef BOARD_LCD_MIRROR_X
 #define BOARD_LCD_MIRROR_X 0
 #endif
+#ifndef BOARD_LCD_ID_3WIRE
+#define BOARD_LCD_ID_3WIRE 0     // also try the panel ID over MOSI (no SDO wired)
+#endif
+#ifndef BOARD_VARIANT_CHECK
+#define BOARD_VARIANT_CHECK 0    // first-boot panel and LED check (2.8" revisions)
+#endif
 #ifndef BOARD_LCD_BGR
 #define BOARD_LCD_BGR 0
 #endif

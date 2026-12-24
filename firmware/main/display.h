@@ -41,6 +41,18 @@ esp_err_t display_init(void);
 // Controller ID read at init (RDDID 0x04 and RDID4 0xD3, raw bytes; 0 = none).
 uint32_t display_id04(void);
 uint32_t display_idd3(void);
+// The same two reads over MOSI in 3-wire mode (BOARD_LCD_ID_3WIRE; 0 = none).
+uint32_t display_id3w04(void);
+uint32_t display_id3wd3(void);
+// 0x9341 (ILI9341), 0x7796 (ST7796), 0x8552 (ST7789V) found in a raw read, or 0.
+uint16_t display_id_decode(uint32_t raw);
+// The first controller code found in any of the four reads, or 0.
+uint16_t display_controller(void);
+// Panel fix (inversion, BGR colour order, column mirror). preset: before
+// display_init(). set: at run time (a colour-order change recreates the panel).
+void display_fix_preset(bool invert, bool bgr, bool mirror_x);
+void display_fix_get(bool *invert, bool *bgr, bool *mirror_x);
+esp_err_t display_set_fix(bool invert, bool bgr, bool mirror_x);
 // Address mode. Portrait: variant 0 = no mirroring, 1 = mirrored in both axes
 // (the same picture turned 180 degrees); which one is upright with the USB
 // ports at the bottom is settled on the bench (orient.c). Landscape: axes

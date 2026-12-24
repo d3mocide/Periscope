@@ -6,6 +6,8 @@
 
 esp_err_t rgb_led_init(void);
 esp_err_t rgb_led_set(uint8_t r, uint8_t g, uint8_t b);
+// 2.8" new-pattern boards: red on the alternate pin, amp enable on the classic red pin.
+void rgb_led_use_alt(void);
 
 esp_err_t speaker_init(void);
 // Square-wave tone; blocks for ms (yields while it plays).

@@ -4,6 +4,32 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — 2.8" revisions: first-boot display check and LED question
+
+- One `cyd28` image for the resistive 2.8" revisions (`variant.c`):
+  - **Display check:** red, green and blue bars labelled with their names, a
+    white and a black patch, and "<- LEFT / RIGHT ->" text. Tap = the next
+    of 8 settings (invert x RGB/BGR x mirror X), hold 2 s (screen or BOOT) =
+    keep. Needs no touch calibration; runs before it.
+  - **LED question** (after calibration): GPIO 4 low, "is it lit red?". NO
+    moves red to GPIO 22 and makes 4 the amp enable (new-pattern boards).
+    22 is never driven before the answer.
+  - Answers go in NVS (`cyd_var`) with the MAC; another board asks again.
+    BOOT held at reset redoes the check, the LED question and calibration.
+  - Panel ID is also tried over MOSI in 3-wire mode (`BOARD_LCD_ID_3WIRE`).
+    Chip revision, cores and flash size are logged.
+  - `display_set_fix()` changes inversion and mirror at run time; a colour
+    order change recreates the panel.
+- **Bench:** the modded 2.8" came up mirrored on lite-v0.1.0; Will picked an
+  unmirrored setting and it is right. The stock 2.8" kept the default
+  (invert 0, BGR, mirror X). Both are classic LED wiring. The stock board's
+  ID reads are all zero, MOSI included; the modded one's 04h on MISO reads
+  `40c0d9c0`. Details in `docs/hardware/esp32-lite-boards.md`.
+- `cyd28.h`: GPIO 34 is the LDR on classic boards (was `PIN_BATT_ADC`).
+- The spec keeper's revisions guide stays local (git-ignored).
+
+---
+
 ## 2026-12-24 — First releases: c5-v0.1.0 and lite-v0.1.0
 
 - Both tags are on a236b65. The GitHub releases carry `periscope-c5.bin`

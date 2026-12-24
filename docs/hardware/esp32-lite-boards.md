@@ -51,6 +51,20 @@ the firmware settles them on first boot (`firmware/main/variant.c`).
 
 ## Bench log
 
+- **2026-12-24, revision check** `[bench 2026-12-24]` (first-boot display
+  check and LED question, `variant.c`):
+  - **Modded 2.8"** (antenna mod, MAC `8c:94:df:92:35:28`): the lite-v0.1.0
+    image came up mirrored. Panel ID: 04h on MISO reads `40c0d9c0` (raw,
+    not decoded); D3h and both MOSI (3-wire) reads are zero. Will picked an
+    unmirrored setting in the check; the screen is right and the LED is
+    the classic wiring.
+  - **Stock 2.8"** (MAC `68:09:47:85:bc:04`): all four ID reads are zero, so
+    the 3-wire MOSI read doesn't help here. Kept setting 7 (invert 0, BGR,
+    mirror X), the board default. Upright variant 0. LED: classic, red on
+    GPIO 4.
+  - So two boards sold as the same 2432S028R differ in column order. The
+    check settles it per board; the image stays one.
+
 - **2026-12-24, identification** `[bench 2026-12-24]` (esptool read-only,
   then the panel ID read and Will's eyes on the screens):
   - **Stock 2.8" 2432S028R:** ESP32-D0WD-V3 rev 3.1, 40 MHz crystal, 4 MB

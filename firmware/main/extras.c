@@ -1,5 +1,7 @@
 #include "extras.h"
 
+#include <stdbool.h>
+
 #include "board_pins.h"
 
 #include "driver/gpio.h"
@@ -9,7 +11,9 @@
 #include "driver/rmt_tx.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_rom_gpio.h"
 #include "esp_rom_sys.h"
+#include "soc/gpio_sig_map.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -18,8 +22,22 @@ static const char *TAG = "extras";
 #if BOARD_LED_RGB3
 // ---- Three-pin common-anode RGB LED (Lite): LEDC PWM, inverted output ----
 #define LED_TIMER LEDC_TIMER_1
-static const int LED_PINS[3] = { PIN_LED_R, PIN_LED_G, PIN_LED_B };
+static int LED_PINS[3] = { PIN_LED_R, PIN_LED_G, PIN_LED_B };
 static const ledc_channel_t LED_CH[3] = { LEDC_CHANNEL_1, LEDC_CHANNEL_2, LEDC_CHANNEL_3 };
+static bool s_led_up;
+
+static esp_err_t led_channel(int i)
+{
+    ledc_channel_config_t c = {
+        .gpio_num = LED_PINS[i],
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LED_CH[i],
+        .timer_sel = LED_TIMER,
+        .duty = 0,
+        .flags.output_invert = 1,   // common anode: low = lit
+    };
+    return ledc_channel_config(&c);
+}
 
 esp_err_t rgb_led_init(void)
 {
@@ -31,19 +49,29 @@ esp_err_t rgb_led_init(void)
         .clk_cfg = LEDC_AUTO_CLK,
     };
     ESP_RETURN_ON_ERROR(ledc_timer_config(&t), TAG, "led timer");
-    for (int i = 0; i < 3; i++) {
-        ledc_channel_config_t c = {
-            .gpio_num = LED_PINS[i],
-            .speed_mode = LEDC_LOW_SPEED_MODE,
-            .channel = LED_CH[i],
-            .timer_sel = LED_TIMER,
-            .duty = 0,
-            .flags.output_invert = 1,   // common anode: low = lit
-        };
-        ESP_RETURN_ON_ERROR(ledc_channel_config(&c), TAG, "led channel");
-    }
+    for (int i = 0; i < 3; i++) ESP_RETURN_ON_ERROR(led_channel(i), TAG, "led channel");
+    s_led_up = true;
     return ESP_OK;
 }
+
+#ifdef PIN_LED_R_ALT
+// New-pattern 2.8": red moves to PIN_LED_R_ALT and PIN_LED_R becomes the amp
+// enable (low = on). Safe to call before or after rgb_led_init().
+void rgb_led_use_alt(void)
+{
+    if (LED_PINS[0] == PIN_LED_R_ALT) return;
+    if (s_led_up) {
+        ledc_stop(LEDC_LOW_SPEED_MODE, LED_CH[0], 1);   // idle high = unlit
+        esp_rom_gpio_connect_out_signal(PIN_LED_R, SIG_GPIO_OUT_IDX, false, false);
+    }
+    LED_PINS[0] = PIN_LED_R_ALT;
+    if (s_led_up) led_channel(0);
+    gpio_config_t en = { .pin_bit_mask = 1ULL << PIN_LED_R, .mode = GPIO_MODE_OUTPUT };
+    gpio_config(&en);
+    gpio_set_level(PIN_LED_R, 0);   // amp on
+    ESP_LOGI(TAG, "new-pattern LED: red on GPIO %d, GPIO %d is the amp enable (low)", PIN_LED_R_ALT, PIN_LED_R);
+}
+#endif
 
 esp_err_t rgb_led_set(uint8_t r, uint8_t g, uint8_t b)
 {

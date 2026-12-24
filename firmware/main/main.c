@@ -29,6 +29,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
+#include "variant.h"
 
 static const char *TAG = "periscope";
 
@@ -149,13 +150,18 @@ void app_main(void)
     gpio_config(&btn);
     const bool boot_held = gpio_get_level(PIN_BOOT_BTN) == 0;
     ESP_LOGI(TAG, "BOOT button at start: %s", boot_held ? "held" : "released");
+    variant_load(boot_held);   // 2.8" revisions: panel fix and LED wiring from NVS
 
     esp_err_t disp_err = display_init();
     if (disp_err != ESP_OK) ESP_LOGE(TAG, "display init failed: %s", esp_err_to_name(disp_err));
     obs_theme_set(settings_get(SET_THEME, OBS_THEME_AMBER));
     orient_init();
     boot_begin(BOOT_STEPS);
+#if BOARD_VARIANT_CHECK
+    boot_message("HOLD BOOT AT RESET TO REDO SETUP", COLOR_GREY);
+#else
     boot_message("HOLD BOOT AT RESET TO RECALIBRATE TOUCH", COLOR_GREY);
+#endif
     boot_step("DISPLAY");
     if (disp_err == ESP_OK && display_idd3()) snprintf(d, sizeof d, "%s ID %06lX", BOARD_LCD_NAME, (unsigned long)(display_idd3() & 0xffffff));
     else snprintf(d, sizeof d, "%s %dX%d", BOARD_LCD_NAME, PANEL_W, PANEL_H);
@@ -189,6 +195,7 @@ void app_main(void)
     else boot_done(BOOT_SKIP, NULL);
 
     boot_step("SPEAKER");
+    variant_apply_led();
     esp_err_t spk_err = speaker_init();
     if (spk_err == ESP_OK) {
         speaker_beep(880, 80);
@@ -241,6 +248,9 @@ void app_main(void)
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
+    // 2.8" revisions: colours and mirroring first, so calibration looks right.
+    variant_panel_check();
+    boot_redraw();
     // Touch calibration: stored in NVS; hold BOOT through reset to redo it.
     if (touch_err == ESP_OK && (boot_held || !have_cal)) {
         boot_message("TOUCH CALIBRATION NEXT", COLOR_YELLOW);
@@ -253,6 +263,7 @@ void app_main(void)
     // Portrait: settle once which panel variant is upright (USB at the bottom).
     if (touch_err == ESP_OK) {
         orient_check(&cal, 20000);   // draws its box only while the variant is unknown
+        variant_led_check(&cal);      // 2.8" revisions: which pin is red
         boot_redraw();
     }
 

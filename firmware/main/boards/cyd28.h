@@ -23,6 +23,10 @@
 #define BOARD_LED_RGB3      1            // common anode, low = on
 #define BOARD_CONSOLE_UART  1            // CH340C on UART0
 #define BOARD_TOUCH_BITBANG 1            // XPT2046 on its own pins
+// Revisions differ (spec keeper's revisions guide, kept local): the values above are
+// our stock board's and the first-boot check (variant.c) starts from them.
+#define BOARD_VARIANT_CHECK 1
+#define BOARD_LCD_ID_3WIRE  1            // 2USB boards may have no SDO on MISO; try MOSI
 
 // Display: HSPI's own pins. Reset is tied to EN.
 #define PIN_LCD_HOST        SPI2_HOST
@@ -50,8 +54,11 @@
 
 #define PIN_BOOT_BTN        GPIO_NUM_0   // UNVERIFIED
 
-// RGB LED, common anode (low = lit).
-#define PIN_LED_R           GPIO_NUM_4   // bench 2026-12-24: red follows GPIO 4 (the vendor page's IO22 is wrong here)
+// RGB LED, common anode (low = lit). Classic boards: red on 4. New-pattern
+// (E32R28T) boards: red on 22 and 4 is the amp enable, low = on
+// (revisions guide 4, 5). 22 is never driven until the LED check says so.
+#define PIN_LED_R           GPIO_NUM_4   // bench 2026-12-24: red follows GPIO 4 (classic)
+#define PIN_LED_R_ALT       GPIO_NUM_22  // new pattern only; UNVERIFIED (no such board here)
 #define PIN_LED_G           GPIO_NUM_16  // bench 2026-12-24
 #define PIN_LED_B           GPIO_NUM_17  // bench 2026-12-24
 
@@ -59,6 +66,8 @@
 #define PIN_SPEAKER         GPIO_NUM_26  // bench 2026-12-24
 // No amp enable pin on this board: the speaker chirps with GPIO 4 as the red LED.
 
-#define PIN_BATT_ADC        GPIO_NUM_34  // UNVERIFIED
+// GPIO 34: the LDR on classic boards, a battery divider on new-pattern ones
+// (revisions guide 6). Nothing reads it yet.
+#define PIN_LDR             GPIO_NUM_34  // UNVERIFIED
 #define PIN_I2C_SCL         GPIO_NUM_NC  // no I2C header on this board
 #define PIN_I2C_SDA         GPIO_NUM_NC

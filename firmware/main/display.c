@@ -44,6 +44,9 @@ static SemaphoreHandle_t s_done;
 static uint16_t *s_strip;   // DMA-capable, internal RAM, on the heap
 static int s_variant;
 static bool s_land;
+// Panel fix: inversion, colour order and column mirror. Board defaults, or the
+// 2.8" variant record (variant.c) set before display_init().
+static bool s_inv = LCD_INVERT, s_bgr = LCD_BGR, s_mx = BOARD_LCD_MIRROR_X;
 static int s_w = PANEL_W, s_h = PANEL_H;
 static int s_sc_m0, s_sc_h, s_sc_vsp;   // scroll area in frame-memory rows, start pointer
 // software scroll (landscape): rows in PSRAM, newest at s_sw_head
@@ -113,6 +116,132 @@ static void read_ids(void)
              (unsigned long)s_id04, (unsigned long)s_idd3);
 }
 
+#if BOARD_LCD_ID_3WIRE
+#include "driver/spi_master.h"
+static uint32_t s_id3w04, s_id3wd3;
+uint32_t display_id3w04(void) { return s_id3w04; }
+uint32_t display_id3wd3(void) { return s_id3wd3; }
+
+// Some panels have no SDO wired and answer reads on SDA (MOSI) instead
+// (serial interface I). Command with DC low, then 4 bytes read on MOSI with
+// DC high, CS held low throughout. Caller holds the bus lock; no esp_lcd IO
+// may own CS/DC while this runs.
+static uint32_t read_3wire(spi_device_handle_t dev, uint8_t cmd)
+{
+    gpio_set_level(PIN_LCD_CS, 0);
+    gpio_set_level(PIN_LCD_DC, 0);
+    spi_transaction_t t = { .flags = SPI_TRANS_USE_TXDATA, .length = 8, .tx_data = { cmd } };
+    spi_device_polling_transmit(dev, &t);
+    gpio_set_level(PIN_LCD_DC, 1);
+    spi_transaction_t r = { .flags = SPI_TRANS_USE_RXDATA, .rxlength = 32 };
+    esp_err_t err = spi_device_polling_transmit(dev, &r);
+    gpio_set_level(PIN_LCD_CS, 1);
+    if (err != ESP_OK) return 0;
+    return (uint32_t)r.rx_data[0] << 24 | r.rx_data[1] << 16 | r.rx_data[2] << 8 | r.rx_data[3];
+}
+
+static void read_ids_3wire(void)
+{
+    gpio_config_t o = { .pin_bit_mask = 1ULL << PIN_LCD_CS | 1ULL << PIN_LCD_DC, .mode = GPIO_MODE_OUTPUT };
+    gpio_config(&o);
+    gpio_set_level(PIN_LCD_CS, 1);
+    spi_device_interface_config_t dc = {
+        .mode = 0,
+        .clock_speed_hz = 1 * 1000 * 1000,
+        .spics_io_num = -1,
+        .queue_size = 1,
+        .flags = SPI_DEVICE_3WIRE | SPI_DEVICE_HALFDUPLEX,
+    };
+    spi_device_handle_t dev;
+    if (spi_bus_add_device(PIN_LCD_HOST, &dc, &dev) != ESP_OK) return;
+    s_id3w04 = read_3wire(dev, 0x04);
+    s_id3wd3 = read_3wire(dev, 0xd3);
+    spi_bus_remove_device(dev);
+    ESP_LOGI(TAG, "panel ID over MOSI (3-wire): 04h -> %08lx, D3h -> %08lx (raw)",
+             (unsigned long)s_id3w04, (unsigned long)s_id3wd3);
+}
+#else
+uint32_t display_id3w04(void) { return 0; }
+uint32_t display_id3wd3(void) { return 0; }
+#endif
+
+// Finds a 16-bit controller code anywhere in a raw read (reads carry a dummy
+// bit or byte). Returns 0x9341, 0x7796, 0x8552 (ST7789V 04h) or 0.
+uint16_t display_id_decode(uint32_t raw)
+{
+    static const uint16_t known[] = { 0x9341, 0x7796, 0x8552 };
+    if (raw == 0 || raw == 0xffffffff) return 0;
+    for (int sh = 0; sh <= 16; sh++)
+        for (int k = 0; k < 3; k++)
+            if (((raw >> sh) & 0xffff) == known[k]) return known[k];
+    return 0;
+}
+
+uint16_t display_controller(void)
+{
+    const uint32_t r[4] = { s_idd3, s_id04, display_id3wd3(), display_id3w04() };
+    for (int i = 0; i < 4; i++) {
+        uint16_t c = display_id_decode(r[i]);
+        if (c) return c;
+    }
+    return 0;
+}
+
+// Creates and initialises the panel with the current fix and mode. Caller
+// holds the bus lock.
+static esp_err_t panel_up(void)
+{
+    esp_lcd_panel_dev_config_t panel_cfg = {
+        .reset_gpio_num = -1,   // tied to board reset
+        .rgb_ele_order = s_bgr ? LCD_RGB_ELEMENT_ORDER_BGR : LCD_RGB_ELEMENT_ORDER_RGB,
+        .bits_per_pixel = 16,
+    };
+    esp_err_t err = esp_lcd_new_panel_st7789(s_io, &panel_cfg, &s_panel);
+    if (err == ESP_OK) err = esp_lcd_panel_reset(s_panel);   // software reset (no reset GPIO)
+    if (err == ESP_OK) err = esp_lcd_panel_init(s_panel);
+    if (err == ESP_OK) err = esp_lcd_panel_invert_color(s_panel, s_inv);
+    if (err == ESP_OK) err = esp_lcd_panel_swap_xy(s_panel, s_land);
+    if (err == ESP_OK) err = esp_lcd_panel_mirror(s_panel, (s_land ? s_variant == 0 : s_variant != 0) ^ s_mx, s_variant != 0);
+    if (err == ESP_OK) err = esp_lcd_panel_disp_on_off(s_panel, true);
+    return err;
+}
+
+void display_fix_preset(bool invert, bool bgr, bool mirror_x)
+{
+    s_inv = invert;
+    s_bgr = bgr;
+    s_mx = mirror_x;
+}
+
+void display_fix_get(bool *invert, bool *bgr, bool *mirror_x)
+{
+    *invert = s_inv;
+    *bgr = s_bgr;
+    *mirror_x = s_mx;
+}
+
+esp_err_t display_set_fix(bool invert, bool bgr, bool mirror_x)
+{
+    display_scroll_off();
+    bus_lock();
+    esp_err_t err = ESP_OK;
+    const bool rebuild = bgr != s_bgr;   // colour order is fixed when the panel is created
+    s_inv = invert;
+    s_bgr = bgr;
+    s_mx = mirror_x;
+    if (rebuild) {
+        esp_lcd_panel_del(s_panel);
+        s_panel = NULL;
+        err = panel_up();
+    } else {
+        esp_lcd_panel_invert_color(s_panel, s_inv);
+        esp_lcd_panel_mirror(s_panel, (s_land ? s_variant == 0 : s_variant != 0) ^ s_mx, s_variant != 0);
+    }
+    bus_unlock();
+    ESP_LOGI(TAG, "panel fix: invert %d, %s, mirror X %d", s_inv, s_bgr ? "BGR" : "RGB", s_mx);
+    return err;
+}
+
 esp_err_t display_init(void)
 {
     s_done = xSemaphoreCreateBinary();
@@ -136,28 +265,21 @@ esp_err_t display_init(void)
         .lcd_cmd_bits = 8,
         .lcd_param_bits = 8,
     };
-    esp_lcd_panel_dev_config_t panel_cfg = {
-        .reset_gpio_num = -1,   // tied to board reset
-        .rgb_ele_order = LCD_BGR ? LCD_RGB_ELEMENT_ORDER_BGR : LCD_RGB_ELEMENT_ORDER_RGB,
-        .bits_per_pixel = 16,
-    };
 
     bus_lock();
     read_ids();
+#if BOARD_LCD_ID_3WIRE
+    read_ids_3wire();
+#endif
     esp_err_t err = esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)PIN_LCD_HOST, &io_cfg, &s_io);
-    if (err == ESP_OK) err = esp_lcd_new_panel_st7789(s_io, &panel_cfg, &s_panel);
-    if (err == ESP_OK) err = esp_lcd_panel_reset(s_panel);   // software reset (no reset GPIO)
-    if (err == ESP_OK) err = esp_lcd_panel_init(s_panel);
-    if (err == ESP_OK) err = esp_lcd_panel_invert_color(s_panel, LCD_INVERT);
-    if (err == ESP_OK) err = esp_lcd_panel_swap_xy(s_panel, s_land);
-    if (err == ESP_OK) err = esp_lcd_panel_mirror(s_panel, (s_land ? s_variant == 0 : s_variant != 0) ^ BOARD_LCD_MIRROR_X, s_variant != 0);
-    if (err == ESP_OK) err = esp_lcd_panel_disp_on_off(s_panel, true);
+    if (err == ESP_OK) err = panel_up();
     bus_unlock();
     ESP_RETURN_ON_ERROR(err, TAG, "panel init");
 
     display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
     display_backlight(true);
-    ESP_LOGI(TAG, "%s up: %dx%d, pclk %d Hz", BOARD_LCD_NAME, DISPLAY_W, DISPLAY_H, LCD_PCLK_HZ);
+    ESP_LOGI(TAG, "%s up: %dx%d, pclk %d Hz, invert %d, %s, mirror X %d", BOARD_LCD_NAME, DISPLAY_W, DISPLAY_H,
+             LCD_PCLK_HZ, s_inv, s_bgr ? "BGR" : "RGB", s_mx);
     return ESP_OK;
 }
 
@@ -188,7 +310,7 @@ void display_set_mode(bool landscape, int v)
     s_w = landscape ? PANEL_H : PANEL_W;
     s_h = landscape ? PANEL_W : PANEL_H;
     esp_lcd_panel_swap_xy(s_panel, s_land);
-    esp_lcd_panel_mirror(s_panel, (s_land ? s_variant == 0 : s_variant != 0) ^ BOARD_LCD_MIRROR_X, s_variant != 0);
+    esp_lcd_panel_mirror(s_panel, (s_land ? s_variant == 0 : s_variant != 0) ^ s_mx, s_variant != 0);
     bus_unlock();
     display_fill(0, 0, DISPLAY_W, DISPLAY_H, COLOR_BLACK);
 }
