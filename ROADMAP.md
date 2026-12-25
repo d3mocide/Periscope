@@ -100,27 +100,73 @@ with the 5 GHz range widened to 5850 MHz (WORKLOG). **Gate met.**
 **Gate:** Live, Panorama and Find each shown on both Lite boards, and a 2.8"
 of another revision settles through the first-boot check alone.
 
-## P5 — What's that signal?
+## P5 — What's that signal? (classification)
+
+Every signal on screen gets a label and a confidence. A wrong label is worse
+than "unknown". Our captures cover under 1 % of airtime, so duty cycle and
+burst behaviour are judged over many frames, never from one.
 
 - [x] Find reads wide signals (gain-referred level over a slow quiet floor;
   WORKLOG 2026-12-24). A near AP went from +5-10 dB and 0-2 % hits to
   +55-75 dB and 35-78 %; quiet channels unchanged.
+- [ ] Signal tracker: per detected emitter, occupied bandwidth, centre
+  against the channel grids, hit rate over frames, movement (hopping,
+  drift), top flatness, level, last seen.
+- [ ] 2.4 GHz classes (C5 and Lite): Wi-Fi (20/40 MHz OFDM on the channel
+  grid, bursty), BLE (2 MHz bursts, advertising on 2402/2426/2480), classic
+  Bluetooth (1 MHz, hopping over 79 channels), microwave oven (wide,
+  drifting, 2440-2470, on/off with the mains), narrow constant carrier,
+  internal spur (our own LO-tied spurs, never an emitter), unknown.
+- [ ] 5 GHz classes (C5): Wi-Fi 20/40/80, analog video (continuous 6-20 MHz
+  FM with a strong carrier, on the FPV tables), digital video (continuous
+  wide OFDM off the Wi-Fi grid or with no beacon gaps). No FPV transmitter on
+  hand: these are built from the band plans and checked against Wi-Fi only
+  (no false "FPV").
+- [ ] UI: label chips on Live and Panorama traces, the label in Find's
+  header, and a Signals list (label, frequency, width, level, last seen;
+  tap opens Find).
 
-- [ ] Classify 2.4 GHz emitters by their shape: Wi-Fi, BLE, microwave
-  ovens, CW/FM carriers, hopping control links. Test sources here: APs,
-  phones, Bluetooth, a microwave (no FPV transmitter on hand).
-- [ ] Classify emitters that aren't Wi-Fi or BLE by their shape: analog video
-  carriers, frequency-hopping remote links, microwave ovens, CW/FM carriers.
-- [ ] **FPV drone detection** from spectrum snapshots, with no video decode
-  needed: analog video (a steady, wide FM carrier on a known FPV channel
-  table), digital video links (wide, steady OFDM blocks), and 2.4 GHz
-  control links (short hopping bursts). Upper 5.8 GHz channels need the
-  better 5 GHz tuning path (spec open question 4).
+**Gate:** on the bench, Wi-Fi, BLE and a microwave oven are each labelled
+correctly at least 9 times in 10, and plain Wi-Fi never shows a video/FPV
+label over a set time. An analog 5.8 GHz camera or VTX joins the gate when
+one is available.
 
-**Gate:** a known analog FPV transmitter is flagged on its channel, and nothing
-is flagged when it's off (count the false alarms over a set time).
+## P6 — Alerts
+
+- [ ] Background watch: sweeps the chosen bands while the screen sleeps or
+  sits on Home.
+- [ ] Rules per class, e.g. video/FPV on 5.8 GHz, a new constant carrier, a
+  channel's non-Wi-Fi occupancy over N %. Defaults on: video/FPV and
+  "unknown strong wideband".
+- [ ] Feedback: beep pattern, LED colour, a banner with label and frequency;
+  tapping it opens Find on that signal. Hysteresis and a cooldown.
+- [ ] Settings: rules, sensitivity, quiet mode.
+- Receive-only: alerts are local (screen, speaker, LED).
+
+**Gate:** with the screen asleep, a microwave oven switched on raises one
+alert within 10 s and no repeat during its run; an hour on a desk with
+ordinary Wi-Fi and Bluetooth raises no alert under the default rules.
+
+## P7 — Survey logging to SD
+
+- [ ] One CSV file per session on the SD card. The header records firmware
+  version, board, gain mode and sample rate. Rows per sweep (or every N s):
+  time, band, per-channel occupancy and level, and each classified signal
+  (label, centre, width, level, confidence).
+- [ ] Time from session start; GPS time and position columns when a GPS is
+  fitted (empty when absent). Optionally set the clock from the web
+  console.
+- [ ] `tools/` report: occupancy heatmap per channel over time, and a table
+  of emitters by class.
+- Logs are field data: never committed. No MACs or SSIDs are captured.
+
+**Gate:** a one-hour session logs without gaps or SD errors, and the report
+tool turns it into a heatmap and an emitter table that match what the
+screen showed (spot-checked against Panorama during the run).
 
 ## Later
+
+- Link with Oscilla (waits until Oscilla is done).
 
 - PARLIO gap-free path (D-4).
 - CYD + C5 backpack (D-1).

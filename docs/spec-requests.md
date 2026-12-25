@@ -355,3 +355,31 @@ The modded 2.8" was not used. The board notes are in
   - §9 analog filter.
   - Dual-core (open question 2). The build is unicore.
 
+
+## R-7 — Receiver spurs on the original ESP32 (open, 2026-12-24)
+
+P5 must label our own spurs "internal", never as emitters. On the C5 the
+bench model in WORKLOG (2026-12-24) works: for a reference R of 40 or 48 MHz,
+a spur sits at baseband offset d = LO - nearest multiple of R, aliased by
+20 MHz when |d| > 10 MHz.
+
+Questions:
+1. Does the original ESP32's 2.4 GHz synthesizer have the same kind of
+   reference-tied spurs, and which reference frequencies (40 MHz crystal;
+   anything else) should they track?
+2. Does the 5/6 LO divider path (1842-2209 MHz) add its own spur family?
+
+Until answered, the Lite build maps its spurs on the bench (a quiet sweep at
+forced gain, persistent narrow peaks that move with the LO) and uses that
+table.
+
+## R-8 — GPS on the boards (open, 2026-12-24)
+
+P7 takes NMEA from a GPS when one is fitted. Board facts needed, all
+unverified so far:
+1. NM-CYD-C5 P5 connector: our board doc lists GPS RX on GPIO 4 and TX on
+   GPIO 5 (LP-UART) from second-hand notes. Which pin is the ESP's receive
+   line, what baud does a typical module on that connector use, and is
+   VIN 5 V or 3.3 V?
+2. Classic 2.8": NMEA in on GPIO 35 (the local revisions guide, §7). Is that
+   on the CN1 or P3 header, and at what voltage?
