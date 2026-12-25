@@ -18,6 +18,9 @@ bool scanner_pan(int band_idx, int avg_idx);
 // Opens Find (P4) on a frequency in kHz (from the host console). Returns
 // false outside 2200-5900 MHz.
 bool scanner_find(int32_t khz);
+// Console: open a screen by name (soak tests on any layout).
+enum { SCANNER_GO_HOME, SCANNER_GO_SIGNALS };
+bool scanner_goto(int where);
 
 // Bench: forces the panorama FFT size (2^log2n points, 5-9; 0 = automatic).
 // Applies from the next plan (pan command or band change).

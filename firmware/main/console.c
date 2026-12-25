@@ -279,6 +279,10 @@ static void cmd_impl(char *line)
     } else if (!strcmp(argv[0], "tap") && argc == 3) {
         bool ok = scanner_tap(atoi(argv[1]), atoi(argv[2]));
         printf(ok ? "@OK tap\n" : "@ERR tap <x 0-239> <y 0-319>\n");
+    } else if (!strcmp(argv[0], "go") && argc == 2) {
+        // go <home|signals>: open a screen without taps (any layout)
+        const int w = !strcmp(argv[1], "home") ? SCANNER_GO_HOME : !strcmp(argv[1], "signals") ? SCANNER_GO_SIGNALS : -1;
+        printf(scanner_goto(w) ? "@OK go\n" : "@ERR go <home|signals>\n");
     } else if (!strcmp(argv[0], "find") && argc == 2) {
         // P4 find on one frequency: find <khz>
         bool ok = scanner_find(strtol(argv[1], NULL, 0));
@@ -354,10 +358,11 @@ static void cmd_impl(char *line)
     fflush(stdout);
 }
 
-// Heap figures: free now, the lowest free since boot, and the largest block.
+// Heap figures: free now, the lowest free since the scanner started (the
+// boot calibration's dip is in the boot log), and the largest block.
 static void heap_line(const char *head)
 {
-    printf("%s internal free=%u min=%u largest=%u | psram free=%u min=%u largest=%u | up=%llds\n", head,
+    printf("%s internal free=%u runmin=%u largest=%u | psram free=%u runmin=%u largest=%u | up=%llds\n", head,
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),

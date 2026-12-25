@@ -79,6 +79,9 @@ typedef void (*display_row_fn)(int y, uint16_t *row_be, void *ctx);
 void display_render(int x, int y, int w, int h, display_row_fn fn, void *ctx);
 // Strip-level canvas callback: renders a whole strip [y0, y0 + strip_h) x w
 // into buf_be (big-endian RGB565, stride w) before DMAing to the panel.
+// Second strip so rendering overlaps the SPI transfers (+1 strip of DMA RAM).
+// Called after boot: the radio's boot calibration is the C5's tightest heap.
+void display_overlap_on(void);
 typedef void (*display_strip_fn)(uint16_t *buf_be, int y0, int w, int strip_h, void *ctx);
 void display_draw_strips(int x, int y, int w, int h, display_strip_fn fn, void *ctx);
 // Draws text with the 5x7 font, each pixel scaled to scale x scale.

@@ -185,8 +185,9 @@ void boot_done(boot_result_t r, const char *detail)
     draw_row(s_n);
     const size_t f = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     static const char *const RES[] = { "ok", "FAIL", "none", "skip" };
-    ESP_LOGI(TAG, "%-8s %-4s %-13s internal %+6d B (free %u) at %lld ms", s_rows[s_n].name, RES[r],
-             s_rows[s_n].detail, (int)f - (int)s_free0, (unsigned)f, (esp_timer_get_time() - s_t0) / 1000);
+    ESP_LOGI(TAG, "%-8s %-4s %-13s internal %+6d B (free %u, low %u) at %lld ms", s_rows[s_n].name, RES[r],
+             s_rows[s_n].detail, (int)f - (int)s_free0, (unsigned)f,
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (esp_timer_get_time() - s_t0) / 1000);
     s_n++;
     draw_dock();
 }

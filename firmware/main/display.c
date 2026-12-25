@@ -42,6 +42,7 @@ static esp_lcd_panel_io_handle_t s_io;
 static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_done;
 static uint16_t *s_strip;   // DMA-capable, internal RAM, on the heap
+static uint16_t *s_strip2;  // second strip: render one while the other is sent
 static int s_variant;
 static bool s_land;
 // Panel fix: inversion, colour order and column mirror. Board defaults, or the
@@ -244,7 +245,8 @@ esp_err_t display_set_fix(bool invert, bool bgr, bool mirror_x)
 
 esp_err_t display_init(void)
 {
-    s_done = xSemaphoreCreateBinary();
+    // counting: one give per finished colour transfer, two may be in flight
+    s_done = xSemaphoreCreateCounting(8, 0);
     s_strip = heap_caps_malloc(STRIP_PIXELS * sizeof(uint16_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     ESP_RETURN_ON_FALSE(s_done && s_strip, ESP_ERR_NO_MEM, TAG, "no memory");
 
@@ -444,16 +446,51 @@ int display_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scal
     return x + n * cw;
 }
 
+// Ping-pong strips: strip k is filled while strip k-1 is on the wire. Before
+// a strip is refilled, the transfer that last used it (k-2) must be done.
+typedef struct { int issued, done; } pp_t;
+
+static uint16_t *pp_next(pp_t *p)
+{
+    if (!s_strip2) {
+        if (p->issued > p->done) { xSemaphoreTake(s_done, portMAX_DELAY); p->done++; }
+        return s_strip;
+    }
+    if (p->issued - p->done >= 2) { xSemaphoreTake(s_done, portMAX_DELAY); p->done++; }
+    return (p->issued & 1) ? s_strip2 : s_strip;
+}
+
+static void pp_send(pp_t *p, int x, int y, int w, int h, const uint16_t *px)
+{
+    esp_lcd_panel_draw_bitmap(s_panel, x, y, x + w, y + h, px);
+    p->issued++;
+}
+
+static void pp_drain(pp_t *p)
+{
+    while (p->done < p->issued) { xSemaphoreTake(s_done, portMAX_DELAY); p->done++; }
+}
+
+void display_overlap_on(void)
+{
+    if (s_strip2) return;
+    s_strip2 = heap_caps_malloc(STRIP_PIXELS * sizeof(uint16_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!s_strip2) ESP_LOGW(TAG, "one strip only: drawing will not overlap the transfers");
+}
+
 void display_render(int x, int y, int w, int h, display_row_fn fn, void *ctx)
 {
     if (w <= 0 || h <= 0 || w > DISPLAY_W) return;
     const int rows_per = STRIP_PIXELS / w;
+    pp_t pp = { 0 };
     bus_lock();
     for (int row = 0; row < h; row += rows_per) {
         const int n = (h - row < rows_per) ? h - row : rows_per;
-        for (int r = 0; r < n; r++) fn(row + r, s_strip + r * w, ctx);
-        blit(x, y + row, w, n, s_strip);
+        uint16_t *buf = pp_next(&pp);
+        for (int r = 0; r < n; r++) fn(row + r, buf + r * w, ctx);
+        pp_send(&pp, x, y + row, w, n, buf);
     }
+    pp_drain(&pp);
     bus_unlock();
 }
 
@@ -462,11 +499,14 @@ void display_draw_strips(int x, int y, int w, int h, display_strip_fn fn, void *
     if (w <= 0 || h <= 0 || w > DISPLAY_W) return;
     const int rows_per = STRIP_PIXELS / w;
     if (rows_per <= 0) return;
+    pp_t pp = { 0 };
     bus_lock();
     for (int row = 0; row < h; row += rows_per) {
         const int n = (h - row < rows_per) ? h - row : rows_per;
-        fn(s_strip, y + row, w, n, ctx);
-        blit(x, y + row, w, n, s_strip);
+        uint16_t *buf = pp_next(&pp);
+        fn(buf, y + row, w, n, ctx);
+        pp_send(&pp, x, y + row, w, n, buf);
     }
+    pp_drain(&pp);
     bus_unlock();
 }

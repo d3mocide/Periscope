@@ -125,6 +125,15 @@ bool scanner_drag(int dx)
     return true;
 }
 
+static volatile int s_req_goto = -1;                   // console request (mode), SCANNER_GO_*
+
+bool scanner_goto(int where)
+{
+    if (where < 0 || where > SCANNER_GO_SIGNALS) return false;
+    s_req_goto = where;
+    return true;
+}
+
 bool scanner_tap(int x, int y)
 {
     if (x < 0 || x >= DISPLAY_W || y < 0 || y >= DISPLAY_H) return false;
@@ -178,19 +187,79 @@ typedef struct {
     chip_t chip[CHIP_MAX];
 } spec_ctx_t;
 
+// Single core: the idle task (task watchdog, 5 s) runs only when this loop
+// blocks. Console and radio tasks sit above us and preempt anyway. A one-tick
+// delay costs up to 10 ms (5 on average), so take one only every 100 ms
+// rather than every few frames (bench: that was 6-8 % of frame time).
+#define IDLE_EVERY_US 100000
+static void idle_yield(void)
+{
+    static int64_t last;
+    const int64_t now = esp_timer_get_time();
+    if (now - last < IDLE_EVERY_US) return;
+    vTaskDelay(1);
+    last = esp_timer_get_time();
+}
+
+// Per column, the first spectrum row of each band, worked out once a frame
+// (spec_prepare) so the row renderer does one compare per pixel: rows >= ye
+// are trace edge, >= yf trace fill, hold pink in [hs, hf). ye < 0: no data.
+typedef struct { int16_t ye, yf, hs, hf; } col_rows_t;
+static col_rows_t *s_crow;          // COLS
+static int16_t *s_rowL, *s_rowC;    // per row: level and crest-top thresholds, dB*10
+
+// First row y in [0, sh) whose threshold t[y] <= v (t never rises with y), sh if none.
+static int first_row_at_or_below(const int16_t *t, int sh, int v)
+{
+    int lo = 0, hi = sh;
+    while (lo < hi) {
+        const int mid = (lo + hi) >> 1;
+        if (t[mid] <= v) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}
+
+static void spec_prepare(int step_db10)
+{
+    const int sh = SPEC_H, cols = COLS;
+    for (int y = 0; y < sh; y++) {
+        // dB*10 over the floor at this row's bottom edge, and the crest top
+        // (the row above's bottom edge plus one row: a 2 px phosphor crest)
+        const int level = SPEC_BOTTOM_DB10 + (sh - 1 - y) * 600 / sh;
+        const int next  = SPEC_BOTTOM_DB10 + (sh - y) * 600 / sh;
+        s_rowL[y] = (int16_t)level;
+        s_rowC[y] = (int16_t)(next + step_db10);
+    }
+    const bool hold = st.hold;
+    const int fl = s_floor;
+    for (int c = 0; c < cols; c++) {
+        col_rows_t *r = &s_crow[c];
+        if (!s_valid[c]) { r->ye = -1; continue; }
+        const int v = s_col[c] - fl;
+        r->ye = (int16_t)first_row_at_or_below(s_rowL, sh, v);
+        r->yf = (int16_t)first_row_at_or_below(s_rowC, sh, v);
+        if (hold) {
+            const int h = s_hold[c] - fl;
+            r->hs = (int16_t)first_row_at_or_below(s_rowL, sh, h);
+            r->hf = (int16_t)first_row_at_or_below(s_rowC, sh, h);
+        } else {
+            r->hs = r->hf = (int16_t)sh;
+        }
+    }
+}
+
 static void spec_row(int y, uint16_t *row, void *vctx)
 {
     const spec_ctx_t *sc = (const spec_ctx_t *)vctx;
     const int cols = COLS, sh = SPEC_H;
-    const bool live = st.mode == MODE_LIVE, hold = st.hold;
+    const bool live = st.mode == MODE_LIVE;
     const uint16_t fill = live ? OBS_BE_SPEC_FILL : OBS_BE_SPEC_FILL_PAN;
     const uint16_t edge = live ? OBS_BE_GREEN : OBS_BE_YELLOW;
     const uint16_t corner = live ? OBS_BE_GREEN : OBS_BE_YELLOW;
 
-    // dB*10 relative to floor at this row's bottom and top edges
-    const int level = SPEC_BOTTOM_DB10 + (sh - 1 - y) * 600 / sh;
-    const int next  = SPEC_BOTTOM_DB10 + (sh - y) * 600 / sh;
-    const int crest_hi = next + sc->step_db10;   // 2 px phosphor crest
+    const int level = s_rowL[y];
+    const int next = y > 0 ? s_rowL[y - 1] : SPEC_BOTTOM_DB10 + 600;
     const bool grid = (level / 100) != (next / 100);
     const bool zero_line = (level <= 0 && next > 0);
     const bool vdot = ((y & 3) == 0);
@@ -206,34 +275,39 @@ static void spec_row(int y, uint16_t *row, void *vctx)
     const uint16_t pink_be = OBS_BE_PINK;
     const uint16_t paper_be = OBS_BE_PAPER;
 
+    // 1. background: graticule pattern for this row
+    // (quarter-column dots only where the row pattern leaves background)
+    const int q[3] = { q1, q2, q3 };
+    if (zero_line) {
+        for (int c = 0; c < cols; c++) row[c] = ((c & 3) < 2) ? dim_be : bg_be;
+        if (vdot) for (int i = 0; i < 3; i++) if ((q[i] & 3) >= 2) row[q[i]] = track_be;
+    } else if (grid) {
+        for (int c = 0; c < cols; c++) row[c] = ((c & 3) == 0) ? track_be : bg_be;
+        if (vdot) for (int i = 0; i < 3; i++) if ((q[i] & 3) != 0) row[q[i]] = track_be;
+    } else {
+        for (int c = 0; c < cols; c++) row[c] = bg_be;
+        if (vdot) for (int i = 0; i < 3; i++) row[q[i]] = track_be;
+    }
+    // left-edge 10 dB ticks and the live centre (LO) datum ticks
+    if (grid || zero_line) for (int c = 0; c < 3 && c < cols; c++) row[c] = dim_be;
+    if (live && (y < 4 || y >= sh - 4)) row[q2] = dim_be;
+
+    // 2. trace, hold and no-data columns
+    const col_rows_t *cr = s_crow;
     for (int c = 0; c < cols; c++) {
-        if (!s_valid[c]) {
-            row[c] = ((c + y) & 3) ? panel_be : border_be;
-            continue;
-        }
-        uint16_t px = bg_be;
-        if (zero_line && ((c & 3) < 2)) px = dim_be;
-        else if (grid && ((c & 3) == 0)) px = track_be;
-        else if (vdot && (c == q1 || c == q2 || c == q3)) px = track_be;
+        const col_rows_t r = cr[c];
+        if (r.ye < 0) { row[c] = ((c + y) & 3) ? panel_be : border_be; continue; }
+        if (y >= r.ye) row[c] = y >= r.yf ? fill : edge;
+        if (y >= r.hs && y < r.hf) row[c] = pink_be;
+    }
 
-        // Subtle left-edge 10 dB scale tick marks + center LO datum ticks
-        if ((grid || zero_line) && c < 3) px = dim_be;
-        if (live && c == q2 && (y < 4 || y >= sh - 4)) px = dim_be;
-
-        const int v = s_col[c] - s_floor;
-        if (v >= crest_hi) px = fill;
-        else if (v >= level) px = edge;
-
-        if (hold) {
-            const int h = s_hold[c] - s_floor;
-            if (h >= level && h < crest_hi) px = pink_be;
-        }
-
-        // Subtle Observatory corner L-brackets (6 px arms)
-        if ((top_or_bot && (c < 6 || c >= cols - 6)) || (corner_y && (c == 0 || c == cols - 1))) {
-            px = corner;
-        }
-        row[c] = px;
+    // 3. Observatory corner L-brackets (6 px arms), on columns with data
+    if (top_or_bot) {
+        for (int c = 0; c < 6 && c < cols; c++) if (cr[c].ye >= 0) row[c] = corner;
+        for (int c = cols - 6; c < cols; c++) if (c >= 0 && cr[c].ye >= 0) row[c] = corner;
+    } else if (corner_y) {
+        if (cr[0].ye >= 0) row[0] = corner;
+        if (cr[cols - 1].ye >= 0) row[cols - 1] = corner;
     }
 
     // Label chips
@@ -1057,7 +1131,7 @@ static void pan_sweep(pan_times_t *pt)
             }
         }
         pt->stitch += esp_timer_get_time() - t3;
-        if (((i + 1) & 15) == 0) vTaskDelay(1);   // single core: long bands must still yield
+        idle_yield();   // long bands must still let the idle task run
     }
     // choose a source per column
     for (int c = 0; c < COLS; c++) {
@@ -1157,6 +1231,7 @@ static void draw_frame(int pk)
                    : sl[i]->cls == SIG_MICROWAVE ? OBS_BE_YELLOW : OBS_BE_PAPER;
         ctx.nchip++;
     }
+    spec_prepare(ctx.step_db10);
     display_render(0, SPEC_Y, COLS, sh, spec_row, &ctx);
 }
 
@@ -1204,11 +1279,21 @@ void scanner_run(touch_cal_t *cal)
     s_hold = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_hold[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     s_valid = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_valid[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     s_pal = heap_caps_calloc(256, sizeof s_pal[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!s_db || !s_col || !s_hold || !s_valid || !s_pal || !s_line || !s_plan || !s_plan_lo || !s_plan_c0 || !s_plan_c1 || !s_plan_idle || !s_sort) {
+    s_crow = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_crow[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s_rowL = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_rowL[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s_rowC = heap_caps_calloc(DISPLAY_MAX_W, sizeof s_rowC[0], MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!s_db || !s_col || !s_hold || !s_valid || !s_pal || !s_crow || !s_rowL || !s_rowC || !s_line || !s_plan || !s_plan_lo || !s_plan_c0 || !s_plan_c1 || !s_plan_idle || !s_sort) {
         ESP_LOGE(TAG, "scanner: no memory");
         return;
     }
     make_palette();
+    // From here on the heap's "lowest free" is the run-time low, not the
+    // radio's boot calibration (soak tests read it with `heap`).
+    display_overlap_on();
+    ESP_LOGI(TAG, "boot heap low-water: internal %u, now %u free",
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    heap_caps_monitor_local_minimum_free_size_start();
     display_fill(0, 0, DISPLAY_W, DISPLAY_H, OBS_VOID_INK);
     st.mhz = capture_tuned_mhz() ? capture_tuned_mhz() : 2437;
     // First boot, or "start in menu": the menu. Otherwise resume the last mode.
@@ -1313,6 +1398,12 @@ void scanner_run(touch_cal_t *cal)
             on_drag(dx);
             ESP_LOGI(TAG, "drag %d -> view %ld-%ld kHz", dx, (long)st.vlo, (long)st.vhi);
         }
+        if (s_req_goto >= 0) {
+            const int g = s_req_goto;
+            s_req_goto = -1;
+            if (g == SCANNER_GO_SIGNALS) enter_signals();
+            else enter_menu(MENU_HOME);
+        }
         if (s_req_find > 0) {
             enter_find(s_req_find);
             s_req_find = 0;
@@ -1344,13 +1435,12 @@ void scanner_run(touch_cal_t *cal)
             survey_pass(five);
             if (CHIP_HAS_5G) five = !five;
             sigview_tick();
-            vTaskDelay(1);
+            idle_yield();
             continue;
         }
         if (st.mode == MODE_FIND) {
             find_frame();
-            static unsigned find_n;
-            if ((++find_n & 3) == 0) vTaskDelay(1);   // single core: let the console and idle run
+            idle_yield();
             frames = 0; t_cap = t_dsp = t_draw = 0; pt = (pan_times_t){ 0 };
             t_win = esp_timer_get_time();                // scanner stats restart on return
             retunes_win = s_retunes;
@@ -1432,8 +1522,6 @@ void scanner_run(touch_cal_t *cal)
             memset(&pt, 0, sizeof pt);
             retunes_win = s_retunes;
         }
-        // Single core: each frame already blocks on the display DMA; a tick
-        // delay every few frames also lets lower-priority tasks run.
-        if ((frames & 3) == 0) vTaskDelay(1);
+        idle_yield();
     }
 }

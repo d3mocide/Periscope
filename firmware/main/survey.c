@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "board.h"
 #include "capture.h"
 #include "chip.h"
 #include "dsp.h"
@@ -33,7 +34,8 @@ static const uint16_t LO5[] = { 5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 
 #define N_LO (sizeof LO24 / sizeof LO24[0])
 #endif
 
-// On the heap: as a static it pushes the C5 image into the capture bank.
+// On the heap (PSRAM on the C5): as a static it pushes the C5 image into
+// the capture bank, and the C5's internal heap is the tighter budget.
 static int16_t (*s_floor)[NCELL];
 static uint8_t s_warm[N_LO];
 static uint16_t s_k0[NCELL], s_k1[NCELL];
@@ -42,7 +44,7 @@ static bool s_ready;
 
 static bool setup(void)
 {
-    s_floor = heap_caps_malloc(N_LO * sizeof *s_floor, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s_floor = heap_caps_malloc(N_LO * sizeof *s_floor, BOARD_BIG_CAPS);
     if (!s_floor) {
         ESP_LOGE(TAG, "no memory for the survey floors");
         return false;

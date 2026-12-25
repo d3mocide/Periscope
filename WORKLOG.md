@@ -4,6 +4,78 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Optimization pass and soak test
+
+Baseline, then changes, measured with `heap`, `tasks` and the 2 s rate logs
+on the stock 2.8", the 3.5" and the C5:
+
+| | 2.8" | 3.5" | C5 |
+|---|---|---|---|
+| Live, before | 36 fps (draw 21.2 ms) | 21 fps (41.9 ms) | 52 fps (14.5 ms) |
+| Live, after | **63 fps** (11.6 ms) | **50 fps** (15.5 ms) | **72 fps** (10.8 ms) |
+| Panorama 2.4, before | 18.1 sweeps/s | 13.2 | 24.9 |
+| Panorama 2.4, after | **22.6** | **21.5** | **27.3** |
+| Internal heap free, settled | 203 → 192 KB | 199 → 181 KB | 55.9 → 50.5 KB |
+
+- **Ping-pong display strips** (`display.c`): one strip was filled, then
+  sent while the CPU waited. A second strip lets the next one render
+  while the last is on the wire. The semaphore counts transfers, and a strip
+  is refilled only after the transfer that last used it (two back) is done.
+  This alone took Live to 52 / 28 / 66 fps. The second strip (7.5 KB, 10 KB
+  on the 3.5") is taken after boot by `display_overlap_on()`.
+- **Spectrum renderer** (`spec_row`): after the strips, both Lite boards
+  were render-bound at about 130 cycles a pixel, since every pixel re-tested
+  every rule. `spec_prepare` now finds, once a frame and per column, the
+  first row of the trace edge, fill and hold bands (binary search over
+  per-row thresholds). A row then lays down its graticule pattern and
+  overlays the trace with one compare per pixel. Host check, old against
+  new on random spectra over the 240x88, 256x80 and 320x180 layouts:
+  99.2 million pixels, 0 different. Cost: 3.8 KB of heap for the tables.
+- **Idle yield**: the main loop took a one-tick `vTaskDelay` every 4 frames
+  (and every 16 Panorama steps, every Find frame / 4). At 100 Hz that waits
+  5 ms on average, 6-8 % of frame time. The console and radio tasks are above
+  us and preempt anyway; only the idle task (watchdog, 5 s) needs the
+  delay, so `idle_yield()` now takes one only after 100 ms without one.
+- **-O2 on scanner, signals and survey** (dsp.c already is): 3.5" A/B with
+  the new renderer gave Live 50.1 against 49.8 fps and Panorama 21.5 against
+  20.4 sweeps/s, for +3-4 KB of flash. Not taken: the C5 image is 85 % of
+  its 1 MB partition.
+- **Survey floors** (6.9 KB) moved to PSRAM on the C5 (`BOARD_BIG_CAPS`).
+- **C5 heap reading:** "min" was 23 KB, but that was not a real dip. The
+  boot log now prints the low after each step, and it sits a constant 32 KB
+  under "free" from the first step on. That is the PSRAM driver's 32 KB
+  internal reserve (`SPIRAM_MALLOC_RESERVE_INTERNAL`), taken and handed
+  back at start-up. The 33-34 KB "radio calibration" low of the 2026-12-25
+  entry is the same artifact. `heap` now reports `runmin`, the low since
+  the scanner started (`heap_caps_monitor_local_minimum_free_size_start`),
+  and the scanner logs the boot low once.
+- **Console `go home|signals`** opens a screen without taps, so a soak can
+  drive any layout.
+- **Soak harness** (`tools/soak.py`, `tools/soaksum.py`): random mode
+  changes, Panorama drags, Find on random frequencies (5 GHz too on the
+  C5), Signals and Home, for hours. Heap is sampled every 15 s, tasks every
+  10 steps; panics, aborts, watchdog and resets are flagged.
+  - 25-minute shakedown on all three boards (before the renderer and
+    yield changes): no faults. Heap flat after a one-time drop of about
+    650 B. Lowest stack headroom: main 1468 B (3.5"), IDLE 1028 B,
+    esp_timer 2020 B, console 1936 B.
+  - **1.9-hour soak, final build, all three boards at once:** 168 random
+    steps each, about 490 heap samples each. 0 faults, 0 resets (uptime
+    6860-6880 s at the end).
+    - Heap steps once to its working level and then stays flat. It drops
+      644 B the first time Find opens (its history row, allocated once), and
+      132 B once between 40 and 75 minutes in. Nothing moves in the last
+      hour.
+    - Settled free: 2.8" 192.3 KB, 3.5" 181.4 KB, C5 50.5 KB. Run-time
+      lows: 190.6 / 179.6 / 49.9 KB. The largest block never fell
+      (53.2 / 53.2 / 31.7 KB).
+    - Lowest stack headroom on any board: main 1460 B, IDLE 1036 B,
+      Tmr Svc 1700 B, console 1940 B, esp_timer 2020 B, sys_evt 2344 B,
+      wifi 4532 B.
+  - Known and left: `sigs` (console task) reads tracks the scanner may be
+    updating, so a dump line can be torn. It is a bench print only; the
+    screens read them from the scanner's own task.
+
 ## 2026-12-24 — P5 classifier, Signals list and label chips
 
 - **Survey (`survey.c`):** Panorama's sweep is incoherent in time across
