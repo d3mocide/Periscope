@@ -86,8 +86,29 @@ with the 5 GHz range widened to 5850 MHz (WORKLOG). **Gate met.**
   against +5 dB on a quiet channel); walk test with Will pending.
 - [ ] Optional GPS (P5 connector; no GPS is fitted on this board) heatmap, kept on the SD card only.
 
+## Lite — Periscope on the original ESP32 (D-1)
+
+- [x] Clean-room capture spec (`docs/esp32-capture-mechanism.md`), chip and
+  board layers, one codebase, releases tagged `lite-v*`.
+- [x] Stock 2.8" (ESP32-2432S028R) and 3.5" (E32R35T): Live, Panorama
+  (2.4 and wide 2.4), Find and Tune; web flasher per board.
+- [x] One 2.8" image for the resistive revisions: first-boot display check
+  and LED question, kept in NVS by MAC. Bench: two 2.8" boards that differ
+  in column order both settle.
+- [ ] 3.5" LED and speaker pins checked on the bench.
+
+**Gate:** Live, Panorama and Find each shown on both Lite boards, and a 2.8"
+of another revision settles through the first-boot check alone.
+
 ## P5 — What's that signal?
 
+- [x] Find reads wide signals (gain-referred level over a slow quiet floor;
+  WORKLOG 2026-12-24). A near AP went from +5-10 dB and 0-2 % hits to
+  +55-75 dB and 35-78 %; quiet channels unchanged.
+
+- [ ] Classify 2.4 GHz emitters by their shape: Wi-Fi, BLE, microwave
+  ovens, CW/FM carriers, hopping control links. Test sources here: APs,
+  phones, Bluetooth, a microwave (no FPV transmitter on hand).
 - [ ] Classify emitters that aren't Wi-Fi or BLE by their shape: analog video
   carriers, frequency-hopping remote links, microwave ovens, CW/FM carriers.
 - [ ] **FPV drone detection** from spectrum snapshots, with no video decode
@@ -103,5 +124,5 @@ is flagged when it's off (count the false alarms over a set time).
 
 - PARLIO gap-free path (D-4).
 - CYD + C5 backpack (D-1).
-- Periscope Lite: the classic CYD (original ESP32), 2.4 GHz only. Needs its own
-  clean-room capture spec and a second firmware target (D-1).
+- Periscope Lite on more ESP32 boards (the capacitive JC2432W328C needs its
+  own image: its touch interrupt is the backlight pin on the others).

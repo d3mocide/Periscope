@@ -30,7 +30,7 @@ static const char *TAG = "find";
 #define F_FS_KHZ      CHIP_SCAN_FS_KHZ
 #define F_BLOCKS      4
 #define F_USE_KHZ     CHIP_SCAN_USE_KHZ   // flat passband (chip.h)
-#define F_DB10_FULL   500         // bar and history span: 0..50 dB over the floor
+#define F_DB10_FULL   800         // bar and history span: 0..80 dB over the floor (a near AP reads +70)
 #define F_HDR_US      100000      // 10 Hz header refresh
 
 // Wi-Fi and most digital links are bursty: one 150 us capture usually misses
@@ -55,7 +55,18 @@ static struct {
     int ring_i;
     int hits;                   // frames over F_HIT_DB10 in the log window
     char label[14];             // preset the target came from, or empty
+    // Gain-referred levels (dB*10 minus the AGC gain in dB*10), so a wide
+    // signal that pulls the gain down still reads strong. quiet = slow
+    // minimum of the gain-referred floor: the receiver's own noise.
+    int16_t quiet, wide;
+    int nhits;                  // frames where the narrow reading alone is a hit (log)
+    bool quiet_ok;
+    uint8_t quiet_n;
 } f;
+
+#define GAIN_DB10(g)   ((int)(g) * CHIP_GAIN_DB100 / 10)
+#define QUIET_RISE_N   8      // the quiet floor rises 0.1 dB every N frames (about 0.6 dB/s)
+#define QUIET_MARGIN   30     // dB*10 of floor wander ignored (bench: +-2.5 dB at a fixed gain)
 
 static int32_t abs32(int32_t v) { return v < 0 ? -v : v; }
 
@@ -222,6 +233,7 @@ static void retarget(int32_t khz)
     if (khz > CHIP_TUNE_MAX_MHZ * 1000) khz = CHIP_TUNE_MAX_MHZ * 1000;
     f.target = khz;
     f.peak = 0;
+    f.quiet_ok = false;   // the floor can differ at another LO
     f.t_hdr = 0;
     choose_lo();
     ESP_LOGI(TAG, "target %ld kHz, LO %ld MHz (offset %+ld kHz), bw %u kHz", (long)f.target,
@@ -251,7 +263,7 @@ void find_redraw(void)
     draw_header();
     const ui_rect_t *r = &ui()->spec;
     obs_render(r->x, r->y, r->w, r->h, draw_readout_cb, NULL);
-    ui_draw_axis("0 DB", "25 DB", "50 DB", false);
+    ui_draw_axis("0 DB", "40 DB", "80 DB", false);
     draw_buttons();
 }
 
@@ -314,10 +326,10 @@ static void audio_led(int64_t now)
         f.beeping = false;
     }
     if (!f.beeping && now >= f.t_beep_on) {
-        speaker_tone(400 + v * 3);                       // 400..1900 Hz
+        speaker_tone(400 + v * 1500 / F_DB10_FULL);      // 400..1900 Hz
         f.beeping = true;
         f.t_beep_off = now + 25000;
-        const int period_ms = 1000 - v * 18 / 10;        // 1000..100 ms
+        const int period_ms = 1000 - v * 900 / F_DB10_FULL;   // 1000..100 ms
         f.t_beep_on = now + (int64_t)(period_ms < 100 ? 100 : period_ms) * 1000;
     }
 }
@@ -349,10 +361,33 @@ void find_frame(void)
         if (k >= 0 && k < DSP_N && db[k] > lvl) lvl = db[k];
     }
     f.floor = dsp_noise_floor(db);
-    f.snr = (int16_t)(lvl - f.floor);
+    // Narrow: the band's peak over this capture's own median. A signal that
+    // fills the capture raises that median and hides itself; the AGC then
+    // drops the gain, so the gain-referred level still shows it.
+    const int16_t narrow = (int16_t)(lvl - f.floor);
+    const int floor_r = f.floor - GAIN_DB10(f.gmax);
+    if (!f.quiet_ok) {
+        f.quiet = (int16_t)floor_r;
+        f.quiet_ok = true;
+        f.quiet_n = 0;
+    } else if (floor_r < f.quiet) {             // fall a quarter of the way: a low quantile, not the minimum
+        f.quiet = (int16_t)(f.quiet - (f.quiet - floor_r + 3) / 4);
+        f.quiet_n = 0;
+    } else if (++f.quiet_n >= QUIET_RISE_N) {   // rise slowly, so bursts don't lift it
+        f.quiet++;
+        f.quiet_n = 0;
+    }
+    // How far this capture sits over the receiver's own noise once the gain
+    // is taken out (plus any gain drop inside the capture). On a quiet
+    // channel that is the floor's own wander (about +-2.5 dB), so only the
+    // part past QUIET_MARGIN counts.
+    const int excess = floor_r - f.quiet + GAIN_DB10(f.gmax) - GAIN_DB10(f.gmin);
+    f.wide = (int16_t)(narrow + (excess > QUIET_MARGIN ? excess - QUIET_MARGIN : 0));
+    f.snr = narrow > f.wide ? narrow : f.wide;
     f.ring[f.ring_i] = f.snr;
     f.ring_i = (f.ring_i + 1) % F_WIN;
     if (f.snr >= F_HIT_DB10) f.hits++;
+    if (narrow >= F_HIT_DB10) f.nhits++;
     int16_t win = INT16_MIN;
     for (int i = 0; i < F_WIN; i++) if (f.ring[i] > win) win = f.ring[i];
     if (win > f.disp) f.disp = win;
@@ -377,13 +412,14 @@ void find_frame(void)
     f.frames++;
     if (now - f.t_win >= 2000000) {
         f.fps10 = (int)(f.frames * 10000000LL / (now - f.t_win));
-        ESP_LOGI(TAG, "%d.%d fps | target %ld kHz LO %ld MHz | snr %+d.%d dB (shown %+d.%d, peak %+d.%d) "
-                 "floor %d.%d dB gain %u..%u hits %d/%d",
+        ESP_LOGI(TAG, "%d.%d fps | target %ld kHz LO %ld MHz | snr %+d.%d dB (shown %+d.%d, peak %+d.%d, wide %+d.%d) "
+                 "floor %d.%d dB quiet %d.%d gain %u..%u hits %d (narrow %d)/%d",
                  f.fps10 / 10, f.fps10 % 10, (long)f.target, (long)(f.lo / 1000), f.snr / 10, abs(f.snr) % 10,
-                 f.disp / 10, abs(f.disp) % 10, f.peak / 10, abs(f.peak) % 10, f.floor / 10, abs(f.floor) % 10,
-                 f.gmin, f.gmax, f.hits, f.frames);
+                 f.disp / 10, abs(f.disp) % 10, f.peak / 10, abs(f.peak) % 10, f.wide / 10, abs(f.wide) % 10,
+                 f.floor / 10, abs(f.floor) % 10, f.quiet / 10, abs(f.quiet) % 10, f.gmin, f.gmax, f.hits, f.nhits, f.frames);
         f.frames = 0;
         f.hits = 0;
+        f.nhits = 0;
         f.t_win = now;
     }
 }

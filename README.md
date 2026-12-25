@@ -61,7 +61,9 @@ signal classification and FPV drone detection (P5). See
     around the receiver's own spurs.
 - **Find:** a hot/cold readout on one frequency for tracking a transmitter
   down, with a 0.2, 1 or 5 MHz window, a history strip, optional beeps and
-  LED. Open it with a long press on any trace, or from the menu.
+  LED. Open it with a long press on any trace, or from the menu. The meter
+  runs 0-80 dB over the receiver's own noise, and wide signals such as Wi-Fi
+  read at full strength (the AGC's gain drop is counted in).
 - **Boot self-test:** display, PSRAM, settings, touch, SD card (size and
   read/write), speaker, RGB LED, I²C, radio, capture and console, each with
   OK/FAIL and timing.

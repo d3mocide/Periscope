@@ -30,6 +30,7 @@ typedef struct { uint16_t lo, hi; const char *name; } chip_band_t;
 #define CHIP_BANDS         { { 2400, 2500, "2.4" }, { 2200, 2650, "2.4W" }, { 5150, 5850, "5G" } }
 #define CHIP_BANDS_TEXT    "2200-2650 / 5180-5850 MHZ"
 #define CHIP_REG_RX_GAIN   0x600a702cu   // spec 9.1
+#define CHIP_GAIN_DB100    97            // dB x100 per AGC gain index (bench 2026-12-24)
 
 #elif CONFIG_IDF_TARGET_ESP32
 
@@ -52,6 +53,7 @@ typedef struct { uint16_t lo, hi; const char *name; } chip_band_t;
 #define CHIP_BANDS         { { 2400, 2500, "2.4" }, { 2210, 2850, "2.4W" } }
 #define CHIP_BANDS_TEXT    "2210-2850 MHZ"
 #define CHIP_REG_RX_GAIN   0x3ff5c02cu   // spec section 10
+#define CHIP_GAIN_DB100    93            // dB x100 per gain index, 52-72 (bench 2026-12-24; flat below ~48)
 
 #else
 #error "Periscope: no chip layer for this target"

@@ -4,6 +4,45 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — Find sees wide signals (P5 step 1)
+
+- **Problem (P3 note):** Find's floor is the median of the capture, so a
+  Wi-Fi burst that fills the capture lifts its own floor. On the stock 2.8"
+  at the nearest AP (2462 MHz) the AGC dropped to gain 34-36 and the floor
+  jumped to 91-93 dB, but the reading stayed at +2 dB.
+- **Gain scale on the ESP32** (`gain <idx>` forced, `pwr 2300 60`, menu
+  screen): median power rises 0.93 dB per index from 52 to 72 (C5: 0.97).
+  Below about 48 it is flat at 3-6 dB: ADC quantization, not gain.
+  `CHIP_GAIN_DB100` = 97 (C5) / 93 (ESP32).
+- **Fix:** a second reading, `wide` = narrow + the part of
+  (floor - gain(gmax) - quiet + gain(gmax) - gain(gmin)) past 3 dB.
+  - `quiet` tracks the gain-referred floor: it falls a quarter of the way
+    to a lower value and rises 0.1 dB every 8 frames. The bare minimum sat a
+    few dB low, because the C5's floor wanders +-2.5 dB at a fixed gain.
+    That gave 2-10 % hits on quiet channels; the margin and tracker fixed it.
+  - Find shows max(narrow, wide). It resets on retarget.
+- **Bench, hits per 2 s window (shown reading):**
+
+  | Board, target | Before | After |
+  |---|---|---|
+  | 2.8", 2462 AP | 0-2 % (+5 to +10 dB) | 26-78 % (+52 to +69 dB) |
+  | 2.8", 2412 | 1-5 % (+5 to +8 dB) | 39-57 % (+35 to +61 dB) |
+  | 2.8", 2300 / 2280 / 2250 quiet | 0 % (+5 dB) | 0-3 % (+5 to +11 dB) |
+  | C5, 2462 AP | — | 41-51 % (+71 to +76 dB) |
+  | C5, 2300 quiet | — | 0-1.5 % (+4 to +7 dB) |
+  | C5, 2280 quiet | — | 4-8 % (+10 to +17 dB), narrow alone 0 |
+
+  The C5's 2280 hits remain unexplained (the 2.8" shows none there).
+- **Meter:** full scale is now 80 dB (axis 0 / 40 / 80), beeps rescaled to
+  match, so a room's worth of distance still shows a gradient near an AP.
+- Find's 2 s log adds `wide`, `quiet` and narrow-only hits.
+- Console `cap` on Lite fails on Live now: the largest free block is 59 KB,
+  under the 64 KiB copy. Not fixed; `pwr` and `find` don't need it.
+- `ROADMAP.md`: Lite has its own section and gate; P5 lists the Find fix and
+  a 2.4 GHz classifier (no FPV transmitter on hand).
+
+---
+
 ## 2026-12-24 — Tune from Find and Panorama
 
 - **Find:** the header badge reads "TUNE >" and the header opens Tune. GO
