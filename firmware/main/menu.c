@@ -15,7 +15,7 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 
-#define N_HOME_TILES 5
+#define N_HOME_TILES 6   // 0-2 LIVE, PANORAMA, FIND; 3-4 the dock; 5 SIGNALS
 #define N_SET_ROWS   7
 
 static menu_screen_t s_screen;
@@ -38,9 +38,10 @@ static ui_rect_t home_tile_rect(int i)
     if (display_landscape()) {
         // Landscape 320 x 240: 3 equal vertical RF instruments + slim utility dock
         switch (i) {
-        case 0: return (ui_rect_t){   8,  50,  98, 132 };   // 01 LIVE
-        case 1: return (ui_rect_t){ 111,  50,  98, 132 };   // 02 PANORAMA
-        case 2: return (ui_rect_t){ 214,  50,  98, 132 };   // 03 FIND
+        case 0: return (ui_rect_t){   8,  50,  73, 132 };   // 01 LIVE
+        case 1: return (ui_rect_t){  85,  50,  73, 132 };   // 02 PANORAMA
+        case 2: return (ui_rect_t){ 162,  50,  73, 132 };   // 03 FIND
+        case 5: return (ui_rect_t){ 239,  50,  73, 132 };   // 04 SIGNALS
         case 3: return (ui_rect_t){   8, 190, 149,  42 };   // SETTINGS
         case 4: return (ui_rect_t){ 163, 190, 149,  42 };   // SYSTEM
         default: return (ui_rect_t){ 0, 0, 0, 0 };
@@ -48,9 +49,10 @@ static ui_rect_t home_tile_rect(int i)
     }
     // Portrait 240 x 320: 3 equal horizontal RF instruments + slim utility dock
     switch (i) {
-    case 0: return fit((ui_rect_t){   8,  62, 224,  64 });   // 01 LIVE
-    case 1: return fit((ui_rect_t){   8, 132, 224,  64 });   // 02 PANORAMA
-    case 2: return fit((ui_rect_t){   8, 202, 224,  64 });   // 03 FIND
+    case 0: return fit((ui_rect_t){   8,  58, 224,  49 });   // 01 LIVE
+    case 1: return fit((ui_rect_t){   8, 111, 224,  49 });   // 02 PANORAMA
+    case 2: return fit((ui_rect_t){   8, 164, 224,  49 });   // 03 FIND
+    case 5: return fit((ui_rect_t){   8, 217, 224,  49 });   // 04 SIGNALS
     case 3: return fit((ui_rect_t){   8, 274, 109,  38 });   // SETTINGS
     case 4: return fit((ui_rect_t){ 123, 274, 109,  38 });   // SYSTEM
     default: return (ui_rect_t){ 0, 0, 0, 0 };
@@ -165,6 +167,15 @@ static void draw_home_glyph(obs_canvas_t *c, int cx, int cy, int id, uint16_t ac
         obs_fill_circle(c, cx, cy, 2, OBS_PAPER);
         break;
     }
+    case 5: {
+        // SIGNALS: a short list, each row a label chip and a level bar
+        for (int r = 0; r < 3; r++) {
+            const int y = cy - 7 + r * 6;
+            obs_fill(c, cx - 12, y, 7, 4, r == 0 ? accent : OBS_SLATE);
+            obs_fill(c, cx - 3, y + 1, 15 - r * 4, 2, OBS_PAPER);
+        }
+        break;
+    }
     case 3: {
         // SETTINGS: machined hex nut with center bore
         obs_hexagon(c, cx, cy, 7, OBS_PAPER);
@@ -221,21 +232,22 @@ static void draw_home_cb(obs_canvas_t *c, void *ctx)
         obs_micro(c, DISPLAY_W - 9, 36, "80 MHZ", OBS_SLATE, OBS_ALIGN_RIGHT);
     }
 
-    // 3 Equal Primary RF Instruments: 01 LIVE, 02 PANORAMA, 03 FIND
-    static const char *const RF_NAMES[3] = { "LIVE", "PANORAMA", "FIND" };
-    static const char *const RF_IDX[3]   = { "01", "02", "03" };
-    const uint16_t rf_acc[3] = { OBS_GREEN, OBS_YELLOW, OBS_PINK };
+    // 4 Equal Primary RF Instruments: 01 LIVE, 02 PANORAMA, 03 FIND, 04 SIGNALS
+    static const char *const RF_NAMES[4] = { "LIVE", "PANORAMA", "FIND", "SIGNALS" };
+    static const char *const RF_IDX[4]   = { "01", "02", "03", "04" };
+    static const int RF_TILE[4] = { 0, 1, 2, 5 };
+    const uint16_t rf_acc[4] = { OBS_GREEN, OBS_YELLOW, OBS_PINK, OBS_GREEN };
 
-    for (int i = 0; i < 3; i++) {
-        const ui_rect_t r = home_tile_rect(i);
+    for (int i = 0; i < 4; i++) {
+        const ui_rect_t r = home_tile_rect(RF_TILE[i]);
         obs_card(c, r.x, r.y, r.w, r.h, OBS_PANEL_DARK, i == 0 ? OBS_DIM_GREEN : OBS_BORDER, rf_acc[i]);
         obs_micro(c, r.x + 10, r.y + 8, RF_IDX[i], rf_acc[i], OBS_ALIGN_LEFT);
         if (land) {
-            draw_home_glyph(c, r.x + r.w / 2, r.y + 54, i, rf_acc[i]);
-            obs_hline(c, r.x + 14, r.x + r.w - 15, r.y + 88, OBS_BORDER);
-            obs_text(c, r.x + r.w / 2, r.y + 102, RF_NAMES[i], OBS_FONT_HEAD, OBS_PAPER, r.w - 10, OBS_ALIGN_CENTER);
+            draw_home_glyph(c, r.x + r.w / 2, r.y + 54, RF_TILE[i], rf_acc[i]);
+            obs_hline(c, r.x + 10, r.x + r.w - 11, r.y + 88, OBS_BORDER);
+            obs_text(c, r.x + r.w / 2, r.y + 102, RF_NAMES[i], OBS_FONT_HEAD, OBS_PAPER, r.w - 8, OBS_ALIGN_CENTER);
         } else {
-            draw_home_glyph(c, r.x + 46, r.y + r.h / 2 + 2, i, rf_acc[i]);
+            draw_home_glyph(c, r.x + 46, r.y + r.h / 2 + 2, RF_TILE[i], rf_acc[i]);
             obs_vline(c, r.x + 78, r.y + 12, r.y + r.h - 12, OBS_BORDER);
             obs_text(c, r.x + 92, r.y + (r.h - 14) / 2, RF_NAMES[i], OBS_FONT_TITLE, OBS_PAPER, 120, OBS_ALIGN_LEFT);
         }
@@ -475,6 +487,7 @@ menu_action_t menu_tap(int x, int y)
             case 2: return MENU_GO_FIND;
             case 3: menu_show(MENU_SETTINGS, s_find_khz); return MENU_NONE;
             case 4: menu_show(MENU_ABOUT, s_find_khz); return MENU_NONE;
+            case 5: return MENU_GO_SIGNALS;
             }
         }
         return MENU_NONE;

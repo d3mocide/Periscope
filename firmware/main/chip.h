@@ -23,6 +23,7 @@ typedef struct { uint16_t lo, hi; const char *name; } chip_band_t;
 #define CHIP_SCAN_FS_KHZ   20000
 #define CHIP_SCAN_USE_KHZ  9000     // flat to +-2 dB (P3 bench), Nyquist spur beyond
 #define CHIP_SCAN_STEP_KHZ 8000     // panorama LO spacing
+#define CHIP_SURVEY_DIV    1        // P5 survey: 40 MS/s, flat to +-2 dB over +-8 MHz (bench 2026-12-24)
 // Where the chip receives at all (spec section 7, measured on one C5 board).
 // The 5 GHz top moved from 5800 to 5850 on 2026-12-24: a laptop AP on
 // channel 165 (5815-5835 MHz) measured the same at forced gain 10-40 as below.
@@ -49,6 +50,7 @@ typedef struct { uint16_t lo, hi; const char *name; } chip_band_t;
 #define CHIP_SCAN_FS_KHZ   16000
 #define CHIP_SCAN_USE_KHZ  7000
 #define CHIP_SCAN_STEP_KHZ 6000
+#define CHIP_SURVEY_DIV    1        // P5 survey: 40 MS/s, flat to +-2 dB over +-8 MHz (bench 2026-12-24)
 #define CHIP_RX_OK         { { 2210, 2850 } }
 #define CHIP_BANDS         { { 2400, 2500, "2.4" }, { 2210, 2850, "2.4W" } }
 #define CHIP_BANDS_TEXT    "2210-2850 MHZ"

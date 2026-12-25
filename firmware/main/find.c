@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "chip.h"
+#include "signals.h"
 #include "capture.h"
 #include "display.h"
 #include "dsp.h"
@@ -123,7 +124,10 @@ static void draw_header(void)
     char pri[28], meta[24], sub_l[32], sub_r[32];
     const uint16_t bw = BW_KHZ[f.bw];
     snprintf(pri, sizeof pri, "%ld.%01ld MHZ", (long)(f.target / 1000), (long)(f.target % 1000 / 100));
+    // P5: what the target is, from Live / Panorama (Find itself only watches the window)
+    const sig_info_t *sg = signals_at(f.target, (uint32_t)(esp_timer_get_time() / 1000), 60000);
     if (f.label[0]) snprintf(meta, sizeof meta, "%s %u.%uM", f.label, bw / 1000, bw % 1000 / 100);
+    else if (sg && sg->cls != SIG_UNKNOWN) snprintf(meta, sizeof meta, "%s %u.%uM", signals_tag(sg->cls), bw / 1000, bw % 1000 / 100);
     else snprintf(meta, sizeof meta, "BW %u.%uM", bw / 1000, bw % 1000 / 100);
     snprintf(sub_l, sizeof sub_l, "PK %+5.1fDB", f.peak / 10.0);
     snprintf(sub_r, sizeof sub_r, "G%u FL%d %dFPS", f.gmin, f.floor / 10, f.fps10 / 10);

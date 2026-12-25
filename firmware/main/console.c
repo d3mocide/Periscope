@@ -1,4 +1,5 @@
 #include "console.h"
+#include "signals.h"
 #include "scanner.h"
 
 #include <stdio.h>
@@ -269,6 +270,12 @@ static void cmd_impl(char *line)
     } else if (!strcmp(argv[0], "drag") && argc == 2) {
         bool ok = scanner_drag(atoi(argv[1]));
         printf(ok ? "@OK drag\n" : "@ERR drag <dx -240..240, not 0>\n");
+    } else if (!strcmp(argv[0], "sigs")) {
+        // P5: classified signals seen in the last 5 s
+        signals_log((uint32_t)(esp_timer_get_time() / 1000));
+    } else if (!strcmp(argv[0], "sigtrace") && argc == 2) {
+        signals_trace(atoi(argv[1]));
+        printf("@OK sigtrace\n");
     } else if (!strcmp(argv[0], "tap") && argc == 3) {
         bool ok = scanner_tap(atoi(argv[1]), atoi(argv[2]));
         printf(ok ? "@OK tap\n" : "@ERR tap <x 0-239> <y 0-319>\n");

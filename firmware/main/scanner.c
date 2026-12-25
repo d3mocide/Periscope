@@ -24,6 +24,10 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "font5x7.h"
+#include "signals.h"
+#include "survey.h"
+#include "sigview.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -67,7 +71,7 @@ static const uint8_t PAN_AVGS[] = { 1, 2, 4, 8 };
 #define PAN_USE_KHZ    CHIP_SCAN_USE_KHZ    // usable |offset| from the LO
 #define PAN_GUARD_KHZ  250      // the DC blocker's notch around the LO
 
-typedef enum { MODE_LIVE, MODE_PAN, MODE_FIND, MODE_MENU } scan_mode_t;
+typedef enum { MODE_LIVE, MODE_PAN, MODE_FIND, MODE_MENU, MODE_SIGNALS } scan_mode_t;
 #define FIND_PRESS_US 600000     // hold on the spectrum or waterfall this long to open Find
 #define DRAG_PX       24         // a press that moves this far sideways is a drag
 
@@ -156,10 +160,22 @@ static void live_bins_to_columns(void)
 }
 
 // ---- Row renderers ----
+// P5 label chips along the top of the plot: 5x7 text on a dark plate.
+#define CHIP_MAX   6
+#define CHIP_Y     3
+#define CHIP_H     (FONT_H + 2)
+typedef struct {
+    int16_t x0, w;        // plate columns
+    uint16_t ink_be;      // text colour
+    char text[6];
+} chip_t;
+
 typedef struct {
     int pk_col;
     int pk_y;      // row of active peak diamond (-1 = hidden)
     int step_db10; // dB*10 per pixel row
+    int nchip;
+    chip_t chip[CHIP_MAX];
 } spec_ctx_t;
 
 static void spec_row(int y, uint16_t *row, void *vctx)
@@ -218,6 +234,22 @@ static void spec_row(int y, uint16_t *row, void *vctx)
             px = corner;
         }
         row[c] = px;
+    }
+
+    // Label chips
+    if (y >= CHIP_Y && y < CHIP_Y + CHIP_H) {
+        const int gy = y - CHIP_Y - 1;   // glyph row, -1 / FONT_H = plate margin
+        for (int i = 0; i < sc->nchip; i++) {
+            const chip_t *ch = &sc->chip[i];
+            for (int c = ch->x0; c < ch->x0 + ch->w && c < cols; c++) {
+                if (c < 0) continue;
+                const int gx = c - ch->x0 - 1, k = gx / (FONT_W + 1), cx = gx % (FONT_W + 1);
+                bool ink = false;
+                if (gy >= 0 && gy < FONT_H && gx >= 0 && cx < FONT_W && ch->text[k] && k < (int)sizeof ch->text)
+                    ink = font5x7_pixel(ch->text[k], cx, gy);
+                row[c] = ink ? ch->ink_be : panel_be;
+            }
+        }
     }
 
     // Active peak diamond reticle (above the strongest column)
@@ -445,13 +477,14 @@ static int s_pan_gain = 55;
 
 static void mode_gain(void)
 {
-    capture_set_gain(st.mode == MODE_PAN ? s_pan_gain : -1);
+    // the survey (Signals, and between Panorama sweeps) shares the forced gain
+    capture_set_gain(st.mode == MODE_PAN || st.mode == MODE_SIGNALS ? s_pan_gain : -1);
 }
 
 void scanner_set_pan_gain(int index)
 {
     s_pan_gain = index < 0 ? -1 : index;
-    if (st.mode == MODE_PAN) mode_gain();
+    if (st.mode == MODE_PAN || st.mode == MODE_SIGNALS) mode_gain();
 }
 
 static void enter_live(uint32_t mhz)
@@ -529,6 +562,16 @@ static void enter_menu(menu_screen_t screen)
 
 // The Tune screen runs in menu mode: no capture while it is up. From
 // Panorama it picks a view (range mode), otherwise one frequency.
+static void enter_signals(void)
+{
+    if (st.mode == MODE_FIND) find_exit();
+    st.mode = MODE_SIGNALS;
+    s_tuning = false;
+    st.paused = false;
+    mode_gain();
+    sigview_show();
+}
+
 static void enter_tune(void)
 {
     s_tune_from = st.mode;
@@ -584,6 +627,8 @@ static void leave_find(void)
     find_exit();
     if (st.find_from == MODE_MENU) {
         enter_menu(MENU_HOME);
+    } else if (st.find_from == MODE_SIGNALS) {
+        enter_signals();
     } else if (st.find_from == MODE_PAN) {
         enter_pan();
     } else {
@@ -678,6 +723,7 @@ static void on_menu_tap(int x, int y)
     case MENU_GO_LIVE: enter_live(st.mhz); break;
     case MENU_GO_PAN: enter_pan(); break;
     case MENU_GO_FIND: enter_find(find_default_khz()); break;
+    case MENU_GO_SIGNALS: enter_signals(); break;
     case MENU_DO_ORIENT:
         orient_set_landscape(!orient_landscape());
         menu_show(MENU_SETTINGS, find_default_khz());
@@ -700,6 +746,13 @@ static void on_tap(int x, int y)
 {
     if (st.mode == MODE_MENU) {
         on_menu_tap(x, y);
+        return;
+    }
+    if (st.mode == MODE_SIGNALS) {
+        int32_t khz = 0;
+        const sigview_tap_t r = sigview_tap(x, y, &khz);
+        if (r == SIGVIEW_BACK) enter_menu(MENU_HOME);
+        else if (r == SIGVIEW_FIND && rx_ok_khz(khz)) enter_find(khz);
         return;
     }
     if (st.mode == MODE_FIND) {
@@ -1080,6 +1133,30 @@ static void draw_frame(int pk)
         if (pk_y < 3) pk_y = 3;
     }
     spec_ctx_t ctx = { .pk_col = pk, .pk_y = pk_y, .step_db10 = 600 / sh };
+    // chips for labelled signals in view, strongest first, never overlapping
+    const sig_info_t *sl[12];
+    const int ns = signals_list(sl, 12, (uint32_t)(esp_timer_get_time() / 1000), 3000);
+    const int32_t vlo = st.mode == MODE_LIVE ? (int32_t)st.mhz * 1000 - RATE_MSPS(st.rate) * 500 : st.vlo;
+    const int32_t vhi = st.mode == MODE_LIVE ? (int32_t)st.mhz * 1000 + RATE_MSPS(st.rate) * 500 : st.vhi;
+    for (int i = 0; i < ns && ctx.nchip < CHIP_MAX; i++) {
+        if (sl[i]->cls == SIG_UNKNOWN || sl[i]->centre_khz < vlo || sl[i]->centre_khz > vhi) continue;
+        chip_t *ch = &ctx.chip[ctx.nchip];
+        snprintf(ch->text, sizeof ch->text, "%s", signals_tag(sl[i]->cls));
+        ch->w = (int16_t)(strlen(ch->text) * (FONT_W + 1) + 1);
+        const int x = (int)((int64_t)(sl[i]->centre_khz - vlo) * COLS / (vhi - vlo));
+        ch->x0 = (int16_t)(x - ch->w / 2);
+        if (ch->x0 < 1) ch->x0 = 1;
+        if (ch->x0 + ch->w > COLS - 1) ch->x0 = (int16_t)(COLS - 1 - ch->w);
+        bool clash = false;
+        for (int j = 0; j < ctx.nchip; j++) {
+            if (ch->x0 < ctx.chip[j].x0 + ctx.chip[j].w + 2 && ctx.chip[j].x0 < ch->x0 + ch->w + 2) clash = true;
+        }
+        if (clash) continue;
+        ch->ink_be = sl[i]->cls == SIG_INTERNAL ? DISPLAY_BE(OBS_SLATE)
+                   : (sl[i]->cls == SIG_VIDEO_ANALOG || sl[i]->cls == SIG_VIDEO_DIGITAL) ? OBS_BE_PINK
+                   : sl[i]->cls == SIG_MICROWAVE ? OBS_BE_YELLOW : OBS_BE_PAPER;
+        ctx.nchip++;
+    }
     display_render(0, SPEC_Y, COLS, sh, spec_row, &ctx);
 }
 
@@ -1166,7 +1243,7 @@ void scanner_run(touch_cal_t *cal)
             const int64_t tn = esp_timer_get_time();
             if (t.pressed && !was_pressed) {
                 touch_cal_map(cal, &t, &press_x, &press_y);
-                if (st.mode == MODE_FIND || st.mode == MODE_MENU || !ui_in_plot(press_x, press_y)) {
+                if (st.mode == MODE_FIND || st.mode == MODE_MENU || st.mode == MODE_SIGNALS || !ui_in_plot(press_x, press_y)) {
                     on_tap(press_x, press_y);
                     press_pending = false;
                 } else {
@@ -1200,7 +1277,7 @@ void scanner_run(touch_cal_t *cal)
             if (!b) {
                 t_btn = tnow;
                 long_done = false;
-            } else if (!long_done && st.mode != MODE_MENU) {
+            } else if (!long_done && st.mode != MODE_MENU && st.mode != MODE_SIGNALS) {
                 st.paused = !st.paused;
                 ESP_LOGI(TAG, "%s", st.paused ? "paused" : "running");
                 if (st.mode == MODE_LIVE || st.mode == MODE_PAN) {
@@ -1217,6 +1294,8 @@ void scanner_run(touch_cal_t *cal)
             } else if (st.mode == MODE_MENU) {
                 if (s_tuning) tune_redraw();
                 else menu_show(menu_screen(), find_default_khz());
+            } else if (st.mode == MODE_SIGNALS) {
+                sigview_show();
             } else {
                 clear_traces();
                 redraw_chrome();
@@ -1259,6 +1338,15 @@ void scanner_run(touch_cal_t *cal)
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
+        if (st.mode == MODE_SIGNALS) {
+            // a whole pass of one band, then the other on chips that tune 5 GHz
+            static bool five;
+            survey_pass(five);
+            if (CHIP_HAS_5G) five = !five;
+            sigview_tick();
+            vTaskDelay(1);
+            continue;
+        }
         if (st.mode == MODE_FIND) {
             find_frame();
             static unsigned find_n;
@@ -1295,6 +1383,9 @@ void scanner_run(touch_cal_t *cal)
             pan_sweep(&pt);
             t2 = esp_timer_get_time();
             update_floor(columns_floor());
+            // P5: a few survey LOs per sweep, round robin over the view's band
+            survey_step(st.vlo >= 3000000, 2);
+            t2 = esp_timer_get_time();
         }
         for (int c = 0; c < COLS; c++) if (s_valid[c] && s_col[c] > s_hold[c]) s_hold[c] = s_col[c];
 

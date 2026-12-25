@@ -4,6 +4,57 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-24 — P5 classifier, Signals list and label chips
+
+- **Survey (`survey.c`):** Panorama's sweep is incoherent in time across
+  LOs, and each column keeps only a 4-7 MHz slice, so a 20 MHz channel can't
+  be measured from it. The survey puts the LO on each 20 MHz Wi-Fi channel
+  centre instead: 2412-2472 by 5, plus 2484. On the C5 it adds the 25
+  channels from 5180 to 5825. Each capture is at 40 MS/s and keeps +-11 MHz
+  as 88 cells of 250 kHz (512-point FFT, 4 blocks). The floor is a leaky
+  minimum per LO and cell, which absorbs the receiver's edge droop. A LO's
+  frames count after 3 passes. Gain is Panorama's forced 55.
+  - The floor table (6.9 KB) is on the heap: as a static it pushed the C5's
+    .bss 3.3 KB into the capture bank (linker assert).
+  - On the ESP32, `MALLOC_CAP_INTERNAL` alone can return IRAM, which takes
+    32-bit access only. int16 floors there gave a LoadStoreError panic on
+    the 2.8". `| MALLOC_CAP_8BIT` fixed it.
+- **Tracker and classes (`signals.c`):** detections are grown from cells
+  over 10 dB, bridging the DC notch and 2-cell gaps. A detection is dropped
+  if it is within 2 MHz of a window edge, or if it is wide and centred more
+  than 3 MHz off the LO; this cut the partial channels. Tracks hold an EMA
+  of centre, width and flatness, and a duty of hits per chance. A chance
+  counts only when the track fitted the window. Classes as in ROADMAP P5;
+  a spur seen from one LO only is INTERNAL.
+- **Failed first tries:**
+  - v1 fed per-frame Panorama detections: Wi-Fi split into ~1 MHz pieces
+    and gave a false BT hop.
+  - v2 used per-bin occupancy from Panorama: the whole band merged into one
+    74 MHz region labelled microwave.
+- **Bench (`sigs`, Signals screen, C5 and stock 2.8"):**
+  - Wi-Fi was labelled at 2411-2412, 2417-2418, 2435-2438 and 2441-2443
+    (nmcli: channels 1, 2, 6, 7, 8). The C5 also labelled one 5785 network.
+  - BLE ADV at 2425-2426 and a BT hop span (55-83 MHz) were seen in every
+    `sigs` dump.
+  - One false MICROWAVE showed up on the C5 at 2459.5 (7 MHz wide, 13 %
+    duty; probably channel 11 Wi-Fi, seen partially). Microwave now needs
+    25-85 % duty, since a magnetron runs on one half of each mains cycle.
+    It has not come back in 10 dumps since.
+  - Ages were shown as 2^32 when the console read a track the scanner had
+    just updated. `signals_age_ms` now clamps them; before, a row could
+    drop out of the list for one read.
+- **UI:**
+  - Home tile 04 SIGNALS opens the list. It surveys continuously, and on
+    the C5 it alternates 2.4 and 5 GHz passes. Tapping a row opens Find;
+    BACK from Find returns to the list.
+  - Panorama runs 2 survey LOs per sweep, round robin. It is back to 18.1
+    sweeps/s on the 2.8" (8.6 with a whole pass per sweep) and 13.2 on the
+    3.5". Panorama draws class chips over the trace.
+  - Find's header shows the class of a signal seen within 60 s at its
+    target.
+- **Still open for the P5 gate:** the microwave oven test, a visual check of
+  the list and chips on each board, and a look at the C5's 5 GHz labels.
+
 ## 2026-12-24 — Find sees wide signals (P5 step 1)
 
 - **Problem (P3 note):** Find's floor is the median of the capture, so a
