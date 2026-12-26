@@ -21,6 +21,7 @@ bool scanner_find(int32_t khz);
 // Console: open a screen by name (soak tests on any layout).
 enum { SCANNER_GO_HOME, SCANNER_GO_SIGNALS };
 bool scanner_goto(int where);
+void scanner_touch_log(bool on);   // bench: log raw and mapped touch per press
 
 // Bench: forces the panorama FFT size (2^log2n points, 5-9; 0 = automatic).
 // Applies from the next plan (pan command or band change).

@@ -15,6 +15,19 @@ typedef struct {
     int16_t x, y, w, h;
 } ui_rect_t;
 
+// Hit test for buttons: 2 px of slack all round (gaps between buttons are 4 px
+// or more), and a button whose bottom is within 12 px of the screen edge takes
+// taps down to the edge. The bottom of a resistive panel lies outside the
+// calibration targets and reads least well.
+#define UI_HIT_SLACK  2
+#define UI_HIT_EDGE   12
+static inline bool ui_hit(ui_rect_t r, int x, int y, int screen_h)
+{
+    int y1 = r.y + r.h + UI_HIT_SLACK;
+    if (r.y + r.h >= screen_h - UI_HIT_EDGE) y1 = screen_h;
+    return x >= r.x - UI_HIT_SLACK && x < r.x + r.w + UI_HIT_SLACK && y >= r.y - UI_HIT_SLACK && y < y1;
+}
+
 enum { UI_LEFT, UI_MINUS, UI_PLUS, UI_RIGHT, UI_OPT1, UI_OPT2, UI_OPT3, UI_MENU, UI_NBTN };
 
 typedef struct {

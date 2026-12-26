@@ -79,10 +79,7 @@ static ui_rect_t back_rect(void)
     return fit((ui_rect_t){ 8, 282, 224, 32 });
 }
 
-static bool hit(ui_rect_t r, int x, int y)
-{
-    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-}
+static bool hit(ui_rect_t r, int x, int y) { return ui_hit(r, x, y, DISPLAY_H); }
 
 static void draw_sub_header(obs_canvas_t *c, const char *idx, const char *title,
                             const char *badge, obs_badge_tone_t tone)

@@ -283,6 +283,10 @@ static void cmd_impl(char *line)
         // go <home|signals>: open a screen without taps (any layout)
         const int w = !strcmp(argv[1], "home") ? SCANNER_GO_HOME : !strcmp(argv[1], "signals") ? SCANNER_GO_SIGNALS : -1;
         printf(scanner_goto(w) ? "@OK go\n" : "@ERR go <home|signals>\n");
+    } else if (!strcmp(argv[0], "touchlog") && argc == 2) {
+        // touchlog <0|1>: log raw and screen position of each press and release
+        scanner_touch_log(atoi(argv[1]) != 0);
+        printf("@OK touchlog\n");
     } else if (!strcmp(argv[0], "find") && argc == 2) {
         // P4 find on one frequency: find <khz>
         bool ok = scanner_find(strtol(argv[1], NULL, 0));

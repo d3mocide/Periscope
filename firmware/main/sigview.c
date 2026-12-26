@@ -45,7 +45,7 @@ static ui_rect_t clear_rect(void)
     return (ui_rect_t){ (int16_t)(b.x + b.w + 6), b.y, b.w, FOOT_H };
 }
 
-static bool hit(ui_rect_t r, int x, int y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
+static bool hit(ui_rect_t r, int x, int y) { return ui_hit(r, x, y, DISPLAY_H); }
 
 static uint16_t class_color(sig_class_t c)
 {

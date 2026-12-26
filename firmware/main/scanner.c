@@ -126,6 +126,7 @@ bool scanner_drag(int dx)
 }
 
 static volatile int s_req_goto = -1;                   // console request (mode), SCANNER_GO_*
+static volatile bool s_touch_log;                      // console: log each press (bench)
 
 bool scanner_goto(int where)
 {
@@ -753,6 +754,15 @@ static int32_t x_to_khz(int x)
 static int peak_column(bool skip_centre);
 static touch_cal_t *s_cal;
 
+void scanner_touch_log(bool on)
+{
+    s_touch_log = on;
+    if (on && s_cal) {
+        ESP_LOGI(TAG, "touch cal sx=%.5f*x%+.5f*y%+.1f sy=%.5f*x%+.5f*y%+.1f",
+                 s_cal->a, s_cal->b, s_cal->c, s_cal->d, s_cal->e, s_cal->f);
+    }
+}
+
 static void on_menu_tap(int x, int y)
 {
     if (s_tuning) {
@@ -1321,11 +1331,22 @@ void scanner_run(touch_cal_t *cal)
     uint32_t retunes_win = s_retunes;
     int fps10 = 0;
 
+    touch_sample_t tl_last = { 0 };   // touchlog: last pressed sample
     for (;;) {
         // ---- input ----
         touch_sample_t t;
         if (cal && touch_read(&t) == ESP_OK) {
             const int64_t tn = esp_timer_get_time();
+            if (s_touch_log && t.pressed) {
+                int sx, sy;
+                touch_cal_map(cal, &t, &sx, &sy);
+                if (!was_pressed) ESP_LOGI(TAG, "touch down raw %u,%u z=%u -> %d,%d", t.x, t.y, t.z, sx, sy);
+                tl_last = t;
+            } else if (s_touch_log && was_pressed) {
+                int sx, sy;
+                touch_cal_map(cal, &tl_last, &sx, &sy);
+                ESP_LOGI(TAG, "touch up   raw %u,%u z=%u -> %d,%d", tl_last.x, tl_last.y, tl_last.z, sx, sy);
+            }
             if (t.pressed && !was_pressed) {
                 touch_cal_map(cal, &t, &press_x, &press_y);
                 if (st.mode == MODE_FIND || st.mode == MODE_MENU || st.mode == MODE_SIGNALS || !ui_in_plot(press_x, press_y)) {

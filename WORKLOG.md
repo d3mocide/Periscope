@@ -4,6 +4,29 @@ Newest first. Record failed experiments too, with their evidence.
 
 ---
 
+## 2026-12-25 — Bottom-edge taps; release 0.2.0
+
+Will found the 3.5" Signals footer (BACK/CLEAR) hard to hit with a finger.
+Its buttons stopped 4 px above the bottom edge and the hit test had no
+slack; the bottom calibration target is 24 px in, so the panel's lowest
+strip is extrapolated. Stored 3.5" calibration looked sane.
+
+- `ui_hit()` (ui.h): 2 px slack round every button (gaps are >= 4 px), and
+  a button within 12 px of the bottom takes taps down to the edge. Used by
+  the menu, Signals and Tune hit tests. The Live/Panorama deck already
+  reached the edge.
+- `touchlog <0|1>` console command: logs the stored calibration, then raw
+  x/y/z and screen position of each press and release (bench only).
+
+Bench 2026-12-25, finger, 3.5" and C5: Will reports every footer button
+easy to hit. 3.5" log: lowest taps y 441..458 (inside BACK/CLEAR 442..476);
+lowest press pressure z 317 against the 300 threshold, so a finger is close
+to the floor; watch for missed light taps.
+
+Release c5-v0.2.0 / lite-v0.2.0: everything since 0.1.0 (Tune from Find and
+Panorama, Find wide signals, 2.8" revisions, P5 classifier and Signals,
+the optimization pass, this fix). P5 gate still open: the microwave test.
+
 ## 2026-12-24 — Optimization pass and soak test
 
 Baseline, then changes, measured with `heap`, `tasks` and the 2 s rate logs

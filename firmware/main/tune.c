@@ -91,10 +91,7 @@ static ui_rect_t item_rect(int i, int n)
 
 static ui_rect_t recent_rect(int i) { return cell(i, 1, RECENT_MAX, 0, 36); }
 
-static bool hit(ui_rect_t r, int x, int y)
-{
-    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-}
+static bool hit(ui_rect_t r, int x, int y) { return ui_hit(r, x, y, DISPLAY_H); }
 
 // ---- Drawing ----
 static void button(obs_canvas_t *c, ui_rect_t r, const char *label, const char *sub, bool lit, uint16_t accent)
